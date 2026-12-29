@@ -374,7 +374,7 @@ test("pets, and downstairs at night with no sensor upstairs, are explained plain
     const page = await open({ settings: { ...full(), upstairs } }, "areas");
     await page.press("area", { value: "a4" });
     for (const [path, value] of Object.entries(change)) await page.set(`areas/a4/${path}`, value);
-    return page.html.includes("Without a sensor upstairs, going downstairs at night will set off an alert. Add one under Night and Away, or watch this area only when you’re away.");
+    return page.html.includes("Without a sensor upstairs, Lookout can’t tell you from a burglar at night. Movement here will only count after a door opens. You can add a sensor under Night and Away.");
   };
   assert.equal(await warned([]), true);
   assert.equal(await warned(settings.upstairs), false);

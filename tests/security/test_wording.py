@@ -6,10 +6,27 @@ import pytest
 from conftest_d import mock_bluetooth_adapters  # noqa: F401
 
 from custom_components.house_lookout import wording
-from custom_components.house_lookout.engine.types import Area, Kind, Level, Mode, Press
+from custom_components.house_lookout.engine import Engine
+from custom_components.house_lookout.engine.types import (
+    Area,
+    Config,
+    Device,
+    Kind,
+    Level,
+    Mode,
+    Opened,
+    Press,
+    Pressed,
+    Record,
+    Seen,
+    SetMode,
+    Tell,
+    Upstairs,
+)
 
 DRIVE = Area("k1", "Driveway", Kind.FRONT)
 HALL = Area("k2", "Hall", Kind.INSIDE)
+DOOR = Area("k4", "Front door", Kind.WAY_IN)
 CAR = Area("k3", "Sam’s car", Kind.CAR)
 
 # Part 2 and part 6 of the contract.
@@ -167,6 +184,37 @@ def test_no_door_is_mentioned_when_there_was_none():
         assert "door" not in text
 
 
+@pytest.mark.parametrize(
+    ("key", "area", "says"),
+    [
+        ("still_there", DRIVE, "Still on the driveway"),
+        ("one_sign", HALL, "Movement in the hall"),
+        ("moving_inside", HALL, "Movement in the hall"),
+        ("more_inside", HALL, "More movement in the hall"),
+        ("door_no_code", DOOR, "The front door opened, and no code"),
+        ("door_no_code", HALL, "Movement in the hall, and no code"),
+        ("car_opened", CAR, "Sam’s car was opened"),
+        ("restarted_during", DOOR, "Restarted during an alert"),
+        ("something_new", DRIVE, "Something was noticed on the driveway"),
+        (None, DRIVE, "Something was noticed on the driveway"),
+    ],
+)
+def test_an_urgent_headline_says_what_and_where(key, area, says):
+    params = {"key": key, "name": "Front door", "seconds": 130, "person": True}
+    title, more = wording.headline(Level.URGENT, Mode.NIGHT, area, params)
+    assert title == says and len(title) <= 40
+    check(title, more)
+    assert more.endswith((" now.", "stay where you are."))
+    check(*wording.headline(Level.URGENT, Mode.NIGHT, None, {"key": key}))
+
+
+def test_urgent_words_without_an_area():
+    assert wording.headline(Level.URGENT, Mode.NIGHT, None, {"key": "door_no_code"})[0] == (
+        "A door opened, and no code"
+    )
+    assert wording.message("more_inside").title == "More movement inside"
+
+
 def test_a_warning_after_a_door_says_so():
     """More than one sensor hasn't noticed anything then."""
     params = {"seconds": 30, "name": "Back door", "after_door": True}
@@ -197,7 +245,57 @@ def test_headlines():
     assert "1 alert tonight" in wording.headline(Level.QUIET, Mode.NIGHT, params={"alerts": 1})[1]
     assert wording.headline(Level.QUIET, Mode.OFF)[0] == "Lookout is off"
     assert wording.headline(Level.SEEN, Mode.NIGHT, DRIVE)[0] == "Someone is on the driveway"
-    assert wording.headline(Level.URGENT, Mode.AWAY, HALL)[1] == (
-        "Something was noticed in the hall. Look at the cameras."
-    )
     assert wording.history("mode", {"mode": Mode.NIGHT, "by": "Sam"}) == "Turned to Night by Sam"
+
+
+def test_the_rules_send_what_the_sentences_need():
+    """Run the engine, swap device for name as the joiner does, and read what comes out."""
+    config = Config(areas=(DRIVE, HALL, CAR, DOOR), has_upstairs=True)
+    now = 1_800_000_000.0
+    engine = Engine(config, None, now)
+    areas = {area.id: area for area in config.areas}
+    told, lines = {}, {}
+
+    def send(wait, *events):
+        nonlocal now
+        until = now + wait
+        actions = []
+        while (wake := engine.wake_at()) is not None and wake <= until:
+            now = max(now, wake)
+            actions += engine.tick(now)
+        now = until
+        for event in events:
+            actions += engine.handle(event, now)
+        for action in actions:
+            if isinstance(action, (Tell, Record)):
+                params = {
+                    {"device": "name", "devices": "names"}.get(key, key): value
+                    for key, value in action.params.items()
+                }
+                area = areas.get(action.area)
+                if isinstance(action, Tell):
+                    words = wording.message(action.key, params, area)
+                    told[action.key] = f"{words.title}. {words.message} {words.speech}"
+                else:
+                    lines[action.key] = wording.history(action.key, params, area)
+
+    send(
+        0, Opened("k4", "Bay window", True), SetMode(Mode.NIGHT), Opened("k4", "Bay window", False)
+    )
+    send(1, Upstairs(True), Upstairs(False), Seen("k1", "Camera", True, False))
+    send(300, Device("Camera", "k1", "Camera", False), Opened("k3", "Boot", True))
+    send(700, Opened("k4", "Back door", True))
+    send(5, Upstairs(True), Seen("k2", "Hall sensor", True))
+    send(70, Pressed(Press.STOP, "Sam"))
+    send(1, Pressed(Press.ALL_OK, "Sam"))
+
+    for sentence in (*told.values(), *lines.values()):
+        assert "a while" not in sentence and "A door opened" not in sentence, sentence
+        assert "Something was noticed" not in sentence and "code now" not in sentence, sentence
+    assert told["left_open"].startswith("Bay window is open")
+    assert "within 45 seconds" in told["entry"] and "within 30 seconds" in told["warning"]
+    assert told["warning"].startswith("Back door opened, and no code")
+    assert "The sirens are on" in told["break_in"]
+    assert told["lingering"].startswith("Something is moving on the driveway")
+    assert told["fault"].startswith("Camera isn’t working")
+    assert lines["all_ok"] == "Everything was OK by Sam" and "left" in lines

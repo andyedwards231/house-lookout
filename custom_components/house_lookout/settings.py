@@ -904,6 +904,13 @@ def setup_checks(
     add("Indoors", "areas", _indoors(hass, settings), "Lookout can confirm someone is inside.")
     if upstairs := settings["upstairs"]:
         add("Upstairs", "modes", offline("upstairs", upstairs), fine)
+    elif any(area["kind"] == Kind.INSIDE and area["when"] != "away" for area in settings["areas"]):
+        # A choice, not a fault, but one people should know about.
+        text = (
+            "There is no sensor upstairs, so at night movement inside only counts "
+            "after a door opens."
+        )
+        add("Upstairs", "modes", [], text)
 
     phones = {device.id for device in _phones(hass)}
     problems = []

@@ -239,6 +239,7 @@ _HISTORY: dict[str, str] = {
 # What stands in when an action brings no name for a device.
 _NAMELESS = dict.fromkeys(("entry", "door_no_code", "left_open", "went_out"), "A door")
 
+_INSIDE = {"one_sign", "moving_inside", "more_inside", "pet_or_person"}
 _ON = {
     "driveway", "drive", "path", "patio", "porch", "balcony", "terrace", "decking", "deck",
     "roof", "landing", "stairs", "lawn", "pavement", "street", "road", "veranda",
@@ -365,10 +366,11 @@ def _values(key: str, params: Mapping[str, Any], area: Area | None) -> dict[str,
     return {
         "area": the(area.name) if area else "the car" if key.startswith("car") else "the area",
         "Area": _capital(the(area.name)) if area else "The car",
-        "place": where or ("inside" if key in ("one_sign", "moving_inside") else "outside"),
+        "place": where or ("inside" if key in _INSIDE else "outside"),
         "where": f" {where}" if where else "",
         "name": name,
         "Name": _capital(name),
+        "Door": _capital(the(area.name) if area else name),  # Shorter than a sensor's name.
         "Someone": "Someone is" if person else "Something is moving",
         "Still": "Someone is still" if person else "There’s still movement",
         "They": "They’ve" if person else "It’s",
@@ -439,21 +441,20 @@ def headline(
 ) -> tuple[str, str]:
     """Give the top of the page: a headline and one more sentence.
 
-    params: person, name and sirens as above, and alerts, how many went out since the mode
-    was turned on. Leave alerts out when it isn't known.
+    params: person, name, seconds and sirens as above. key is the incident's latest record,
+    which says what is urgent. alerts is how many went out since the mode was turned on.
+    Leave out what isn't known.
     """
     params = params or {}
-    values = _values("entry" if level is Level.ENTRY else "", params, area)
+    key = "entry" if level is Level.ENTRY else str(params.get("key") or "")
+    values = _values(key, params, area)
     match level:
         case Level.SEEN:
             words = ("{Someone} {place}", "No alert has been sent.")
         case Level.LINGERING:
             words = ("{Someone} {place}", "{They} stayed long enough for the first alert.")
         case Level.URGENT:
-            if area and area.kind in (Kind.FRONT, Kind.PRIVATE):
-                words = ("Look at this now", "{Still} {place}.")
-            else:
-                words = ("Look at this now", "Something was noticed{where}. Look at the cameras.")
+            words = _urgent(params, area)
         case Level.ENTRY:
             inside = area and area.kind is Kind.INSIDE
             words = ("Put in your code", "Movement {place}." if inside else "{Name} opened.")
@@ -466,6 +467,24 @@ def headline(
         case _:
             words = _quiet(mode, params.get("alerts"))
     return tuple(_capital(each.format_map(values)) for each in words)
+
+
+# What is urgent, by the latest record of the incident, and what to do about it.
+_URGENT: dict[str, tuple[str, str]] = {
+    "still_there": ("Still {place}", "{They} been there for {time}. Look at the camera now."),
+    "one_sign": ("Movement {place}", "It may be nothing. Look at the camera now."),
+    "moving_inside": ("Movement {place}", "Look at the camera now."),
+    "more_inside": ("More movement {place}", "If it isn’t one of you, stay where you are."),
+    "door_no_code": ("{Door} opened, and no code", "Look at the cameras now."),
+    "door_no_code_inside": ("Movement {place}, and no code", "Look at the cameras now."),
+    "car_opened": ("{Area} was opened", "If it wasn’t you, look at the camera now."),
+    "restarted_during": ("Restarted during an alert", "Check the cameras now."),
+}
+
+
+def _urgent(params: Mapping[str, Any], area: Area | None) -> tuple[str, str]:
+    key = _variant(str(params.get("key") or ""), params, area)
+    return _URGENT.get(key, ("Something was noticed{where}", "Look at the camera now."))
 
 
 def _quiet(mode: Mode, alerts: Any) -> tuple[str, str]:
