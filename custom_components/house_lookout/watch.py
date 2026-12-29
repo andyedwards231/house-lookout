@@ -1,0 +1,283 @@
+"""Turns what chosen devices say into events for the rules.
+
+In events, `device` is the physical device for Seen, so a camera's movement and person
+sensors count as one. For Opened it is too, unless the device has several doors: then each
+is told apart by its own sensor. None of these change with a rename.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any
+
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, State, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.util import dt as dt_util
+
+from .engine.types import Device, Event, Opened, Seen, Upstairs
+from .settings import (
+    Links,
+    Settings,
+    Startup,
+    answering,
+    device_key,
+    links,
+    ref_key,
+    ref_name,
+)
+
+_CHECK = timedelta(seconds=5)
+_LOST = 20  # A sensor that goes silent for longer isn't seeing anyone any more.
+_SEES = ("people", "movement", "upstairs")
+_GUARDS = (*_SEES, "opens", "cameras", "sirens")  # Whose silence people must hear about.
+
+
+def read_sensor(state: State) -> bool | None:
+    """Whether it sees someone or is open. None in between, such as a lock turning."""
+    if state.domain == "lock":
+        return {"unlocked": True, "open": True, "opening": True, "locked": False}.get(state.state)
+    if state.domain == "cover":
+        return state.state != "closed"
+    return {"on": True, "off": False}.get(state.state)
+
+
+@dataclass(slots=True)
+class _Sensor:
+    """One chosen entity, wherever it's used."""
+
+    key: str
+    device: str
+    area: str | None  # The first one it is in, for a fault.
+    opens: list[str] = field(default_factory=list)
+    door: str = ""  # What Opened calls it.
+    on: bool = False  # As far as the rules have been told.
+    unseen: bool = False  # On since a time nobody saw. Counts only after its next off.
+    lost: bool = False  # Silent too long to go on counting what it last saw.
+    silent_since: float | None = None
+
+
+@dataclass(slots=True)
+class _Seer:
+    """One device in one area, or upstairs when area is None."""
+
+    area: str | None
+    device: str
+    sensors: dict[str, bool] = field(default_factory=dict)  # Key, and whether it means a person.
+    on: bool = False
+    person: bool = False
+
+
+class Watch:
+    """Follows every chosen device and calls back with one event at a time."""
+
+    def __init__(
+        self, hass: HomeAssistant, settings: Settings, tell: Callable[[Event], None]
+    ) -> None:
+        """Prepare."""
+        self._hass = hass
+        self._tell = tell
+        self._sensors: dict[str, _Sensor] = {}
+        self._seers: dict[tuple[str | None, str], _Seer] = {}
+        chosen = [link for link in links(settings) if link.use in _GUARDS]
+        for use, area, ref in chosen:
+            key, area_id = ref_key(ref), area["id"] if area else None
+            sensor = self._sensors.get(key)
+            if sensor is None:
+                sensor = _Sensor(key, device_key(hass, ref), area_id)
+                self._sensors[key] = sensor
+            if use == "opens":
+                sensor.opens.append(area_id)
+            elif use in _SEES:
+                seer = self._seers.setdefault(
+                    (area_id, sensor.device), _Seer(area_id, sensor.device)
+                )
+                seer.sensors[key] = seer.sensors.get(key, False) or use == "people"
+        doors = [sensor for sensor in self._sensors.values() if sensor.opens]
+        for sensor in doors:
+            alone = [door.device for door in doors].count(sensor.device) == 1
+            sensor.door = sensor.device if alone else sensor.key
+        self._links = Links(hass, [link.ref for link in chosen], self._said)
+        self._startup = Startup(hass)
+        self._ready = False
+        self._ok: dict[str, bool] = {}
+        self._stops: list[CALLBACK_TYPE] = []
+        # Devices that answer but have said nothing yet. Too ordinary for an alert.
+        self.problems: list[dict[str, Any]] = []
+
+    @callback
+    def start(self) -> None:
+        """Begin following. Events can come before this returns."""
+        now = dt_util.utcnow().timestamp()
+        self._startup.start()
+        self._links.start()
+        for sensor in self._sensors.values():
+            sensor.silent_since = now  # So whatever is on already isn't news.
+            self._read(sensor, self._links.state(sensor.key), now)
+        self._stops.append(async_track_time_interval(self._hass, self._check, _CHECK))
+        self._check()
+
+    @callback
+    def stop(self) -> None:
+        """Stop following."""
+        while self._stops:
+            self._stops.pop()()
+        self._links.stop()
+        self._startup.stop()
+
+    def name(self, device: str) -> str:
+        """What people call a device from an event."""
+        if device in self._sensors:
+            return ref_name(self._hass, self._links.ref(device))
+        keys = [sensor.key for sensor in self._sensors.values() if sensor.device == device]
+        entry = dr.async_get(self._hass).async_get(device)
+        if entry and (entry.name_by_user or entry.name):
+            return entry.name_by_user or entry.name
+        return ref_name(self._hass, self._links.ref(keys[0])) if keys else ""
+
+    @callback
+    def open_unseen(self) -> list[Opened]:
+        """Doors that have been open since before anyone looked, such as over a restart.
+
+        Pass these to the rules while Lookout is off, just before turning it on, so that
+        they count as left open. They aren't sent as events, because a door that comes
+        back open must never start a countdown.
+        """
+        found = []
+        for sensor in self._sensors.values():
+            state = self._links.state(sensor.key)
+            if sensor.opens and sensor.unseen and answering(state) and read_sensor(state):
+                sensor.on, sensor.unseen = True, False
+                found += [Opened(area, sensor.door, True) for area in sensor.opens]
+        return found
+
+    # ----- What devices say -----
+
+    @callback
+    def _said(self, key: str, state: State | None) -> None:
+        now = dt_util.utcnow().timestamp()
+        sensor = self._sensors[key]
+        self._read(sensor, state, now)
+        if self._ready:
+            self._check_faults(now, sensor.device)
+
+    @callback
+    def _read(self, sensor: _Sensor, state: State | None, now: float) -> None:
+        if not answering(state):
+            if sensor.silent_since is None:
+                sensor.silent_since = now
+            return
+        silent, sensor.silent_since = sensor.silent_since is not None, None
+        on = read_sensor(state)
+        if on is None:
+            sensor.unseen |= silent and not sensor.on
+            return
+        if on and not sensor.on:
+            if silent or self._startup.settling(now):
+                sensor.unseen = True
+            if sensor.unseen:
+                return
+        if not on:
+            sensor.unseen = sensor.lost = False
+        if on != sensor.on:
+            sensor.on = on
+            for area in sensor.opens:
+                self._tell(Opened(area, sensor.door, on))
+        self._see(sensor)
+
+    @callback
+    def _see(self, sensor: _Sensor) -> None:
+        """Work out what the device sees in each area it is in."""
+        for seer in self._seers.values():
+            if sensor.key not in seer.sensors:
+                continue
+            seeing = [
+                person
+                for key, person in seer.sensors.items()
+                if self._sensors[key].on and not self._sensors[key].lost
+            ]
+            on = bool(seeing)
+            # Once it was a person, it stays one until nothing is seen.
+            person = on and (seer.person or True in seeing)
+            if (on, person) == (seer.on, seer.person):
+                continue
+            seer.on, seer.person = on, person
+            if seer.area is None:
+                self._tell(Upstairs(on, seer.device))
+            else:
+                self._tell(Seen(seer.area, seer.device, on, person))
+
+    # ----- Silence -----
+
+    @callback
+    def _check(self, _now: datetime | None = None) -> None:
+        now = dt_util.utcnow().timestamp()
+        for sensor in self._sensors.values():
+            silent = sensor.silent_since
+            if sensor.on and not sensor.lost and silent is not None and now - silent > _LOST:
+                sensor.lost = True
+                self._see(sensor)
+        if self._startup.settling(now):
+            return
+        if not self._ready:
+            self._ready = True
+            # The rules may remember a door that was open before a restart.
+            for sensor in self._sensors.values():
+                if not sensor.on and not sensor.unseen and sensor.silent_since is None:
+                    for area in sensor.opens:
+                        self._tell(Opened(area, sensor.door, False))
+        self._check_faults(now)
+
+    @callback
+    def _check_faults(self, now: float, only: str | None = None) -> None:
+        devices: dict[str, list[_Sensor]] = {}
+        for sensor in self._sensors.values():
+            if only in (None, sensor.device):
+                devices.setdefault(sensor.device, []).append(sensor)
+        for device, sensors in devices.items():
+            silent = [sensor for sensor in sensors if sensor.silent_since is not None]
+            failed = [sensor for sensor in silent if self._failed(sensor, now)]
+            if len(failed) == len(sensors):
+                self._tell_ok(device, sensors[0], False)
+                continue
+            if len(silent) < len(sensors):
+                self._tell_ok(device, sensors[0], True)
+            if len(sensors) == 1:
+                continue
+            # Part of a device failed. The rest of it still counts.
+            for sensor in sensors:
+                if sensor in failed:
+                    self._tell_ok(sensor.key, sensor, False)
+                elif sensor not in silent:
+                    self._tell_ok(sensor.key, sensor, True)
+        if only is None:
+            self._find_problems(now)
+
+    def _failed(self, sensor: _Sensor, now: float) -> bool:
+        if not self._startup.failed(sensor.silent_since, now):
+            return False
+        state = self._links.state(sensor.key)
+        return state is None or state.state == "unavailable"
+
+    @callback
+    def _tell_ok(self, device: str, sensor: _Sensor, ok: bool) -> None:
+        # Good news is sent once at the start too, in case the rules remember a fault.
+        if self._ok.get(device) != ok:
+            self._ok[device] = ok
+            self._tell(Device(device, sensor.area, self.name(device), ok))
+
+    def _find_problems(self, now: float) -> None:
+        self.problems = [
+            {
+                "id": f"silent-{sensor.key}",
+                "text": f"{self.name(sensor.key)} hasn’t reported anything yet.",
+                "since": sensor.silent_since,
+            }
+            for sensor in self._sensors.values()
+            if (sensor.opens or any(sensor.key in seer.sensors for seer in self._seers.values()))
+            and sensor.silent_since is not None
+            and self._startup.failed(sensor.silent_since, now)
+            and not self._failed(sensor, now)
+        ]
