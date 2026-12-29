@@ -94,11 +94,11 @@ export function alarmStage(data, guard) {
 export const canPutAside = (data, guard) => !data.tablet || !guard.live;
 
 function words(data, guard, server) {
-  if (!guard.live) return ["", "Lost touch, so this may be out of date. Sirens may still be sounding."];
-  if (data.level === "entry") return ["Enter your code if it’s you.", needsCode(data) ? "" : "Is it you? Say so before the time runs out."];
-  if (data.sirens) return [`Sirens are sounding. They stop in ${lasting(left(data.sirens.until, server))}.`];
-  if (data.level === "break_in" && data.practice_until > server) return [`${data.detail} Lookout is practising, so the sirens haven’t sounded.`];
-  return [data.detail];
+  if (!guard.live) return "Lost touch, so this may be out of date. Sirens may still be sounding.";
+  if (data.level === "entry") return `${data.detail} ${needsCode(data) ? "Enter your code if it’s you." : "Is it you?"}`.trim();
+  if (data.sirens) return `Sirens are sounding. They stop in ${lasting(left(data.sirens.until, server))}.`;
+  if (data.level === "break_in" && data.practice_until > server) return `${data.detail} Lookout is practising, so the sirens haven’t sounded.`;
+  return data.detail;
 }
 
 export function alarmView({ guard, server, zone }, picture) {
@@ -109,14 +109,14 @@ export function alarmView({ guard, server, zone }, picture) {
     return `<div class="alarm done" role="dialog" aria-label="Lookout is off" tabindex="-1"><div class="told"><div><h1>${guard.done.home ? "Welcome home" : "Lookout is off"}</h1><p>${guard.done.code ? "Your code turned Lookout off." : "You turned Lookout off."}</p></div><p>This screen goes back by itself in a few seconds.</p></div>
       <div class="panel"><div class="choice"><h2>Lookout is off</h2><button type="button" class="other" data-do="back_on" data-value="${esc(guard.done.mode)}">Turn it back on</button><button type="button" class="other" data-do="finish">Go back now</button></div></div></div>`;
   }
-  const [first, second] = words(data, guard, server);
-  const sub = stage === "entry" && guard.live && !needsCode(data) ? second : first || second;
+  const sub = words(data, guard, server);
   const count = data.countdown && ["entry", "warning"].includes(stage) ? left(data.countdown.ends, server) : null;
   const what = needsCode(data) ? "enter your code" : "say it’s you";
   const middle = count === null ? "" : count > 0 || !guard.live
     ? `<div class="count"><div role="timer" aria-label="${count} seconds left"><b>${count}</b><span>${count === 1 ? "second" : "seconds"} to<br>${what}</span></div><div class="time" aria-hidden="true"><i style="width:${Math.min(100, (count / data.countdown.seconds) * 100).toFixed(1)}%"></i></div></div>`
     : '<div class="count"><div><span>Time is up.</span></div></div>';
-  const times = (data.incident?.times ?? []).slice(-3);
+  // The signs come first. The heading says already what they came to.
+  const times = (data.incident?.times ?? []).filter((each) => stage !== "break_in" || !["break_in", "sirens", "would_sirens"].includes(each.key)).slice(-3);
   const steps = count === null && times.length ? `<div class="steps">${times.map((each) => `<span><b>${clock(each.at * 1000, zone)}</b>${esc(each.text)}</span>`).join("")}</div>` : "";
   const sound = stage === "break_in" && guard.live ? soundSirens(data, guard, "plain") : "";
   const panel = stage === "checking" && !(guard.code && needsCode(data)) ? checking(data, guard) : needsCode(data) ? `${keypad(data, guard.code ?? { count: 0 })}${stage === "checking" ? '<button type="button" class="other slim" data-do="cancel_code">Go back</button>' : ""}` : confirm(data, guard);
@@ -128,7 +128,7 @@ export function alarmView({ guard, server, zone }, picture) {
 /** Said once by a screen reader for each stage. The seconds are never read out. */
 export const announce = ({ guard }) => {
   const stage = guard.data && alarmStage(guard.data, guard);
-  return stage && stage !== "done" ? `${guard.data.headline}. ${stage === "checking" ? "Is everything OK?" : needsCode(guard.data) ? `${question(guard.data, {})}.` : "Say if it is you."}${guard.live ? "" : " Lost touch with Home Assistant."}` : "";
+  return stage && stage !== "done" ? `${guard.data.headline}${/[.?]$/.test(guard.data.headline) ? "" : "."} ${stage === "checking" ? "" : needsCode(guard.data) ? `${question(guard.data, {})}.` : "Say if it is you."}${guard.live ? "" : " Lost touch with Home Assistant."}` : "";
 };
 
 /** The way back to an alarm that was put aside, on every page. */

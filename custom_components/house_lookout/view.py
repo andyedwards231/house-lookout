@@ -78,7 +78,13 @@ def _incident(
         text = lookout.lines.get((incident["id"], each["key"], each["area"]))
         # Lines from before a restart have lost their names.
         area = as_area(chosen.get(each["area"], {}))
-        times.append({"at": each["at"], "text": text or wording.history(each["key"], {}, area)})
+        times.append(
+            {
+                "at": each["at"],
+                "key": each["key"],
+                "text": text or wording.history(each["key"], {}, area),
+            }
+        )
     device = lookout.watch.name(incident["device"]) if incident["device"] else None
     return {**incident, "device": device or None, "times": times}
 

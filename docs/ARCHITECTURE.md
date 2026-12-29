@@ -183,7 +183,7 @@ The code is **not** in here. `code.py` keeps salt and scrypt hash in its own pri
   "sirens": null,                      // or {"until": …, "area": null or area id, "started": …}
   "hold_until": null,
   "inside": "watching",                // waiting watching let_off doors off
-  "incident": null,                    // or {"id","area","device","started","count","first","second","times":[{"at","text"}]}
+  "incident": null,                    // or {"id","area","device","started","count","first","second","times":[{"at","key","text"}]}
   "areas": [{"id","name","kind","watched": true, "state": "quiet|seen|open|moving|locked|unlocked|away|fault",
              "text": "Closed", "at": …, "cameras": ["camera.x"], "hand_siren": true, "box": null}],
   "problems": [{"id","text","since"}],
