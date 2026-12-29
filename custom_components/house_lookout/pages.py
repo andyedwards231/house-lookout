@@ -15,6 +15,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
+from .house import async_import_wall_panel
 from .layout import (
     Layout,
     LayoutError,
@@ -86,6 +87,7 @@ class HousePages:
 
     async def _async_load(self) -> None:
         saved = await self._store.async_load()
+        first = saved is None
         if saved is not None:
             try:
                 self.layout = check_layout(upgrade_layout(saved.get("layout")))
@@ -103,7 +105,9 @@ class HousePages:
                 )
                 saved = None
         if saved is None:
-            self.layout = blank_layout()
+            copied = await async_import_wall_panel(self.hass) if first else None
+            self.layout = copied or blank_layout()
+            rebind(self.hass, self.layout)
             self.revision += 1
             await self._store.async_save(self._data())
         elif rebind(self.hass, self.layout):

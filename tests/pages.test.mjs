@@ -1,0 +1,108 @@
+// The markup of every page, and changes to the Edit draft, with the preview's pretend home.
+import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
+import test from "node:test";
+import { choose, copy, dropProblem, editView, findEntities, linkArea, move, problemTitle, remove, unnamed } from "../custom_components/house_lookout/frontend/edit.js";
+import { pageView } from "../custom_components/house_lookout/frontend/views.js";
+import { FAMILY, FakeHome, ZONE } from "../preview/fake.js";
+
+const NOW = Date.parse("2026-12-27T18:04:00Z");
+const NASTY = `"><img src=x onerror=alert(1)>`;
+const ui = (extra = {}) => ({ tab: "home", room: null, menu: false, connected: true, waiting: "", message: null, problems: 0, badPictures: new Map(), pending: {}, water: null, camera: null, map: "loading", editor: null, ...extra });
+const context = (home, extra) => ({ hass: home.hass, layout: home.view().layout, ui: ui(extra), now: NOW, zone: ZONE, admin: true });
+const editing = async (home, extra) => { const { layout, ...rest } = await home.callWS({ type: "house_lookout/edit" }); return { section: "rooms", room: null, control: null, picker: null, ...rest, draft: copy(layout), ...extra }; };
+
+test("no entity text becomes markup on any page", async () => {
+  const home = new FakeHome({ now: NOW });
+  for (const [id, state] of Object.entries(home.states)) {
+    const attributes = { ...state.attributes, friendly_name: NASTY };
+    if (typeof attributes.unit_of_measurement === "string") attributes.unit_of_measurement = NASTY;
+    if (attributes.entity_picture) attributes.entity_picture = `/x${NASTY}`;
+    home.states[id] = { ...state, attributes, state: Number.isFinite(Number(state.state)) || ["on", "off", "heat"].includes(state.state) ? state.state : NASTY };
+  }
+  const spoil = (value) => { for (const key of Object.keys(value ?? {})) { if (key === "name" || key === "label") value[key] = NASTY; else if (typeof value[key] === "object") spoil(value[key]); } };
+  spoil(home.layout);
+  home.build();
+  for (const tab of ["home", "rooms", "energy", "map"]) for (const room of home.layout.rooms) assert.ok(!pageView(context(home, { tab, room: room.id })).includes("<img src=x"), tab);
+  for (const section of home.layout.sections) {
+    for (const room of [null, ...home.layout.rooms.map((each) => each.id)]) {
+      const editor = await editing(home, { section: section.key, room, control: home.layout.rooms.find((each) => each.id === room)?.controls[0]?.id, picker: { path: "slots/rate", query: NASTY } });
+      assert.ok(!editView(context(home, { editor })).includes("<img src=x"), section.key);
+    }
+  }
+});
+
+test("every page draws with everything missing", () => {
+  const home = new FakeHome({ now: NOW });
+  home.states = {};
+  home.build();
+  for (const tab of ["home", "rooms", "energy", "map"]) assert.ok(!/undefined|NaN|\[object|null/.test(pageView(context(home, { tab }))), tab);
+  const gone = new FakeHome({ now: NOW });
+  for (const id of Object.keys(gone.states)) gone.states[id] = { ...gone.states[id], state: "unavailable", attributes: {} };
+  gone.build();
+  for (const tab of ["home", "rooms", "energy", "map"]) assert.ok(!/undefined|NaN|\[object|null/.test(pageView(context(gone, { tab }))), tab);
+});
+
+test("a picture that failed gives way to the next one, then to initials", () => {
+  const home = new FakeHome({ now: NOW });
+  const faces = (bad) => pageView(context(home, { badPictures: new Map(bad.map((url) => [url, NOW])) })).split("<img").length - 1;
+  assert.equal(faces([]), FAMILY.filter((each) => each[6]).length);
+  assert.equal(faces(["/preview/faces.svg#sam"]), FAMILY.filter((each) => each[6]).length - 1);
+});
+
+test("only administrators are offered Edit", () => {
+  const home = new FakeHome({ now: NOW });
+  assert.ok(pageView(context(home)).includes('data-do="edit"'));
+  assert.ok(!pageView({ ...context(home), admin: false }).includes('data-do="edit"'));
+});
+
+test("nothing can be switched while Home Assistant is out of reach", () => {
+  const home = new FakeHome({ now: NOW });
+  const html = pageView(context(home, { tab: "rooms", room: "living_room", connected: false }));
+  for (const [, attributes] of html.matchAll(/<(?:button|input)([^>]*(?:data-do="toggle"|data-slide|data-do="lights_off")[^>]*)>/g)) assert.match(attributes, /disabled/);
+});
+
+test("the draft can be reordered, added to and removed from", async () => {
+  const home = new FakeHome({ now: NOW });
+  const { draft, control_styles: styles, areas } = await editing(home);
+  assert.ok(move(draft, "rooms/kitchen", -1));
+  assert.ok(!move(draft, "rooms/kitchen", -1));
+  assert.equal(draft.rooms[0].id, "kitchen");
+  choose(draft, "rooms/kitchen/controls/+", "light.picture", styles);
+  assert.deepEqual([draft.rooms[0].controls.at(-1).style, draft.rooms[0].controls.at(-1).light], ["toggle", true]);
+  remove(draft, "rooms/living_room/controls/picture_light");
+  assert.deepEqual(draft.removed, [{ id: null, entity_id: "light.picture" }]);
+  choose(draft, "rooms/living_room/controls/ceiling_fan/ref", "switch.table", styles);
+  assert.equal(draft.rooms[1].controls.find((each) => each.id === "ceiling_fan").style, "toggle");
+  choose(draft, "slots/rate", "sensor.demand", styles);
+  assert.equal(draft.slots.rate.entity_id, "sensor.demand");
+  draft.rooms.push({ id: "new", name: "New room", area_id: null, controls: [], known: [] });
+  linkArea(draft, "new", "living_room", areas, styles);
+  assert.equal(draft.rooms.at(-1).name, "Living Room");
+  assert.equal(draft.rooms.at(-1).controls.length, 0); // Its light is already in another room.
+  assert.equal(unnamed(draft), null);
+  draft.rooms[0].name = " ";
+  assert.equal(unnamed(draft), "Give every room a name first.");
+});
+
+test("a missing entity is described and can be dropped", async () => {
+  const home = new FakeHome({ now: NOW, missing: true });
+  const editor = await editing(home);
+  assert.equal(problemTitle(editor.problems[0]), "Bedside Light in Bedroom no longer exists");
+  assert.ok(editView(context(home, { editor })).includes("Choose another"));
+  dropProblem(editor.draft, editor.problems[0]);
+  assert.ok(!editView(context(home, { editor })).includes("Choose another"));
+});
+
+test("the picker finds every word and skips hidden entities", () => {
+  const home = new FakeHome({ now: NOW });
+  assert.deepEqual(findEntities(home.hass, ["light"], "light CORNER").shown.map((each) => each.id), ["light.corner"]);
+  home.hass.entities = { "light.corner": { hidden: true } };
+  assert.equal(findEntities(home.hass, ["light"], "corner").shown.length, 0);
+});
+
+test("no long dashes in the wording, and no made-up figures in the product", async () => {
+  const folder = new URL("../custom_components/house_lookout/", import.meta.url);
+  for (const name of (await readdir(folder, { recursive: true })).filter((each) => /\.(js|json|py)$/.test(each))) assert.ok(!/\u2014/.test(await readFile(new URL(name, folder), "utf8")), name);
+  for (const name of ["views.js", "panel.js", "logic.js"]) assert.ok(!/\bexample\b/i.test(await readFile(new URL(`frontend/${name}`, folder), "utf8")), name);
+});
