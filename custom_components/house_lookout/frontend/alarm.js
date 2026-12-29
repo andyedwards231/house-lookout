@@ -15,13 +15,13 @@ export const alarmKey = (data) => (alarming(data) ? `${data.level}:${data.incide
 /** Whole seconds until a moment, never below zero. Both are in seconds. */
 export const left = (until, server) => Math.max(0, Math.ceil(until - server));
 
-/** "47 seconds" on its own, "1 min 13 s" when there are minutes too. */
+/** "47 seconds", "2 minutes", and "1 min 13 s" when there are both. */
 export function lasting(value) {
   const seconds = Math.max(0, Math.floor(value));
   if (seconds < 60) return `${seconds} second${seconds === 1 ? "" : "s"}`;
   const [minutes, rest] = [Math.floor(seconds / 60), seconds % 60];
   if (minutes >= 60) return `${Math.floor(minutes / 60)} hour${minutes >= 120 ? "s" : ""}${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
-  return `${minutes} min${rest ? ` ${rest} s` : ""}`;
+  return rest ? `${minutes}\u00a0min\u00a0${rest}\u00a0s` : `${minutes} minute${minutes === 1 ? "" : "s"}`;
 }
 
 export const needsCode = (data) => Boolean(data?.needs_code && data.code_set);
@@ -115,7 +115,7 @@ export function alarmView({ guard, server, zone }, picture) {
 /** Said once by a screen reader for each stage. The seconds are never read out. */
 export const announce = ({ guard }) => {
   const stage = guard.data && alarmStage(guard.data, guard);
-  return stage && stage !== "done" ? `${guard.data.headline}. ${stage === "checking" ? "Is everything OK?" : needsCode(guard.data) ? question(guard.data, {}) : "Say if it is you"}.` : "";
+  return stage && stage !== "done" ? `${guard.data.headline}. ${stage === "checking" ? "Is everything OK?" : needsCode(guard.data) ? `${question(guard.data, {})}.` : "Say if it is you."}` : "";
 };
 
 /** The way back to an alarm that was put aside, on every page. */

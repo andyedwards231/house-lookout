@@ -5,10 +5,10 @@
 <script type="module">
 // To open it: python3 -m http.server 8765 --bind 127.0.0.1, run in this project's folder, then http://127.0.0.1:8765/preview/security.html
 // Options: ?scene=quiet|seen|lingering|urgent|hold|siren|off|away|problem|unfinished|practice|entry|warning|break_in|stopped
-// &dark &admin &tablet &nolive &nohouse &nosecurity &empty &at=home &lost. The pretend code is in fake-security.js.
+// &dark &admin &tablet &nolive &nohouse &nosecurity &empty &twelve &at=home &lost. The pretend code is in fake-security.js.
 import { FakeSecurity, fakeCards } from "./fake-security.js";
 const q = new URLSearchParams(location.search);
-const home = new FakeSecurity({ name: q.get("scene") ?? "quiet", dark: q.has("dark"), admin: q.has("admin"), tablet: q.has("tablet"), house: !q.has("nohouse"), security: !q.has("nosecurity"), empty: q.has("empty") });
+const home = new FakeSecurity({ name: q.get("scene") ?? "quiet", dark: q.has("dark"), admin: q.has("admin"), tablet: q.has("tablet"), house: !q.has("nohouse"), security: !q.has("nosecurity"), empty: q.has("empty"), twelve: q.has("twelve") });
 window.loadCardHelpers = fakeCards({ broken: q.has("nolive") });
 await import("../custom_components/house_lookout/frontend/panel.js");
 const page = document.createElement("house-lookout-page");

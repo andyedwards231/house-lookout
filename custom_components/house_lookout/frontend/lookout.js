@@ -5,7 +5,7 @@ import { top } from "./views.js";
 
 const sentence = (value) => { const word = String(value ?? ""); return word.charAt(0).toUpperCase() + word.slice(1); };
 export function clockSeconds(time, zone) {
-  return `${clock(time, zone)}:${String(zoned(time, zone).second).padStart(2, "0")}`;
+  return clock(time, zone).replace(/\d+\D\d+/, (at) => `${at}:${String(zoned(time, zone).second).padStart(2, "0")}`);
 }
 
 /* ---------- Cameras ---------- */
@@ -154,7 +154,7 @@ function tiles({ guard, now, zone }, extra = "") {
   if (!list.length && !extra) return "";
   return `<div class="sensors" data-many="${list.length > 4}">${extra}${list.map((area) => {
     const view = sensorView(area, guard.data, now, zone);
-    return `<div class="sensor ${view.hot ? "hot" : ""}"><span>${esc(view.name)}</span><b>${esc(view.now)}</b><span>${esc(view.last)}</span></div>`;
+    return `<div class="sensor ${view.hot && guard.live ? "hot" : ""}"><span>${esc(view.name)}</span><b>${esc(view.now)}</b><span>${guard.live ? esc(view.last) : "When last heard"}</span></div>`;
   }).join("")}</div>`;
 }
 
@@ -275,7 +275,7 @@ function modeSwitch({ guard }) {
   return `<div class="modes" role="group" aria-label="Mode">${["off", "night", "away"].map((mode) => `<button type="button" data-do="mode" data-value="${mode}" aria-pressed="${data.mode === mode}" ${live && data.finished && !guard.busy ? "" : "disabled"}>${modeName(mode)}</button>`).join("")}</div>`;
 }
 
-const setupButton = (data) => (data.admin ? '<button type="button" class="btn small plain" data-do="setup">Setup</button>' : "");
+const setupButton = (data) => (data.admin && data.finished ? '<button type="button" class="btn small plain" data-do="setup">Setup</button>' : "");
 
 function codeBox({ guard }) {
   if (!guard.code?.mode || alarming(guard.data)) return "";

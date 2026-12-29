@@ -1,5 +1,5 @@
 // House Lookout: the page itself. It listens to Home Assistant, redraws when something shown changes, and handles taps.
-import { MINUTE, command, controlView, esc, historyPoints, isDark, lightsOn, domainOf, safePicture, snap, stateOf, watched, weekStart } from "./logic.js";
+import { MINUTE, command, controlView, esc, historyPoints, isDark, lightsOn, domainOf, safePicture, snap, stateOf, useHome, watched, weekStart } from "./logic.js";
 import { FONT, STYLE } from "./style.js";
 import { controlKey, everyone, notices, pageView, shownTabs, top } from "./views.js";
 import { alarmStage, alarmView, announce, asideView } from "./alarm.js";
@@ -111,7 +111,7 @@ export class HouseLookoutPage extends Base {
 
   /** Whether anything on the page changed. Home Assistant calls many times a second. */
   _matters(old, hass) {
-    if (hass.connected !== old.connected || hass.user !== old.user || hass.config?.time_zone !== old.config?.time_zone || hass.themes?.darkMode !== old.themes?.darkMode) return true;
+    if (hass.connected !== old.connected || hass.user !== old.user || hass.config !== old.config || hass.locale !== old.locale || hass.themes?.darkMode !== old.themes?.darkMode) return true;
     if (old.states === hass.states) return false;
     for (const id of this._watch) if (old.states[id] !== hass.states[id]) return true;
     return false;
@@ -304,12 +304,13 @@ export class HouseLookoutPage extends Base {
 
   _context() {
     const hass = this._hass;
-    return { hass, layout: this._layout, ui: this._ui, now: Date.now(), zone: hass?.config?.time_zone ?? "Europe/London", admin: Boolean(hass?.user?.is_admin), guard: this._guard.view, server: this._guard.server, shape: this._shape, tab: this._ui.editor || this._ui.setup ? null : this._ui.tab };
+    return { hass, layout: this._layout, ui: this._ui, now: Date.now(), zone: hass?.config?.time_zone, admin: Boolean(hass?.user?.is_admin), guard: this._guard.view, server: this._guard.server, shape: this._shape, tab: this._ui.editor || this._ui.setup ? null : this._ui.tab };
   }
 
   _paint() {
     if (!this._body || !this._hass) return;
     this._ui.connected = this._hass.connected !== false;
+    useHome(this._hass, this._layout); // The alarm screens need the clock setting too, even with no house pages.
     const context = this._context();
     const { ui, guard } = context;
     const editing = ui.editor && context.admin;
@@ -371,7 +372,7 @@ export class HouseLookoutPage extends Base {
     const target = event.target.closest?.("[data-do]");
     if (!target || target.disabled) return;
     const { do: name } = target.dataset;
-    if (name.startsWith("setup-")) (setupActions[name] ?? setupActions[name.slice(6)])?.call(this, target.dataset, event);
+    if (name.startsWith("setup-")) setupActions[name]?.call(this, target.dataset, event);
     else if (this[`_do_${name}`]) this[`_do_${name}`](target.dataset);
     else this._guard[`do_${name}`]?.(target.dataset);
   }
@@ -387,12 +388,11 @@ export class HouseLookoutPage extends Base {
     if (to >= 0) { event.preventDefault(); stops[to].focus(); }
   }
 
-  _unpick() { if (this._ui.setup) setupActions["setup-unpick"]?.call(this, {}); else this._do_unpick(); }
+  _unpick() { if (this._ui.setup) setupActions["setup-unpick"].call(this, {}); else this._do_unpick(); }
 
   _do_setup(_, event) {
     this._closeMap();
-    this._set({ setup: {} });
-    setupActions.open?.call(this, {}, event);
+    setupActions.open.call(this, {}, event);
     window.scrollTo?.(0, 0);
   }
 
@@ -506,7 +506,7 @@ export class HouseLookoutPage extends Base {
 
   _input(event) {
     const { target } = event;
-    if (this._ui.setup) { setupActions.input?.call(this, target.dataset, event); return; }
+    if (this._ui.setup) { setupActions.input.call(this, target.dataset, event); return; }
     const { slide, text, search } = target.dataset;
     if (slide) {
       target.held = true; // New readings must not move a slider that is being dragged.
@@ -529,7 +529,7 @@ export class HouseLookoutPage extends Base {
 
   _change(event) {
     const { target } = event;
-    if (this._ui.setup) { setupActions.change?.call(this, target.dataset, event); return; }
+    if (this._ui.setup) { setupActions.change.call(this, target.dataset, event); return; }
     if (target.dataset.day !== undefined) { target.held = !this._guard.pickDay(target.value); return; }
     const { slide, select, area, tick } = target.dataset;
     if (slide) {

@@ -4,7 +4,6 @@ import {
   currencyNow, emptyTabs, longDate, nextRate, num, offline, packRows, percent, personNote, priceBars, priceNote, priceSlots, priceText, rateText, readPerson, roomView,
   short, shownSections, stateOf, statusItems, useHome, volume, waterStatus, waterWeek, watts, weatherLine,
 } from "./logic.js";
-import * as logic from "./logic.js";
 
 const PATHS = {
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>', edit: '<path d="M4 20h4L19 9l-4-4L4 16v4ZM13 7l4 4"/>', plus: '<path d="M12 5v14M5 12h14"/>',
@@ -19,14 +18,14 @@ export const TABS = [["home", "Home"], ["rooms", "Rooms"], ["energy", "Energy an
 /* ---------- Top of every page ---------- */
 
 /** The pages worth showing: one with nothing on it is left out, and Lookout always stays. */
-export const shownTabs = (context) => (context.layout ? TABS.filter(([key]) => key === "lookout" || !(logic.emptyTabs?.(context.layout) ?? []).includes(key)) : TABS);
+export const shownTabs = (context) => (context.layout ? TABS.filter(([key]) => key === "lookout" || !emptyTabs(context.layout).has(key)) : TABS);
 
 export function top(context) {
   const { hass, layout, ui, now, zone, admin, guard } = context;
   const mode = guard?.live && guard.data.tablet && guard.data.mode !== "off" ? `${guard.data.mode === "night" ? "Night" : "Away"} is on` : null;
   return `<header class="top">
     ${ui.menu ? `<button class="round menu" data-do="sidebar" aria-label="Open the sidebar">${icon("menu")}</button>` : ""}
-    <div class="clock" role="timer" aria-label="Time">${clock(now, zone)}</div>
+    <div class="clock" role="timer" aria-label="Time">${clock(now, zone).replace(/(?<=\d)[^\d:.]+$/, (half) => `<small>${half}</small>`)}</div>
     <div class="today"><div class="date">${longDate(now, zone)}</div>${mode ? `<div class="q">${mode}</div>` : layout?.slots.weather ? `<div class="q">${esc(weatherLine(stateOf(hass, layout.slots.weather)))}</div>` : ""}</div>
     <nav class="seg" aria-label="Pages">${shownTabs(context).map(([key, name]) => `<button data-do="tab" data-value="${key}" aria-pressed="${key === ui.tab}">${icon(key)}<span>${name}</span></button>`).join("")}</nav>
     ${admin && layout ? `<button class="round" data-do="edit" aria-label="Edit the house pages${ui.problems ? `, ${ui.problems} to fix` : ""}">${icon("edit")}${ui.problems ? '<i class="badge"></i>' : ""}</button>` : ""}

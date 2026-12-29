@@ -73,24 +73,26 @@ export function pastEvents(now) {
 const slots = Object.fromEntries(["weather", "mode", "rate", "demand", "climate", "heating_status", "parcel", "parcel_alert", "bin", "bin_when", "bin_alert", "forecast", "rates_today", "rates_tomorrow", "cost_electricity", "cost_gas", "water_meter", "water_flow", "water_problem", "water_time", "water_camera"].map((key) => [key, null]));
 
 export class FakeSecurity {
-  constructor({ name = "quiet", dark = false, admin = false, tablet = false, house = true, security = true, empty = false } = {}) {
-    Object.assign(this, { name, admin, tablet, house, security, empty, calls: [], fails: {}, listeners: {}, connected: true, wrong: 0 });
+  constructor({ name = "quiet", dark = false, admin = false, tablet = false, house = true, security = true, empty = false, twelve = false } = {}) {
+    Object.assign(this, { name, admin, tablet, house, security, empty, twelve, calls: [], fails: {}, listeners: {}, connected: true, wrong: 0 });
     const now = Date.now() / 1000;
     this.events = pastEvents(now);
     const files = CAMERAS[{ lingering: "lingering", seen: "lingering", urgent: "lingering", away: "away", problem: "away", entry: "away", break_in: "break_in", stopped: "break_in" }[name] ?? "quiet"];
     this.states = Object.fromEntries(IDS.map((id, i) => [id, { entity_id: id, state: name === "problem" && i === 2 ? "unavailable" : "idle", attributes: name === "problem" && i === 2 ? {} : { entity_picture: picture(files[i]), friendly_name: id }, last_changed: iso(now - 2.75 * HOUR) }]));
     this.states["person.sam"] = { entity_id: "person.sam", state: "home", attributes: { friendly_name: "Sam" }, last_changed: iso(now - HOUR) };
+    this.states["sensor.demand"] = { entity_id: "sensor.demand", state: "310", attributes: { unit_of_measurement: "W" }, last_changed: iso(now) };
+    this.states["sensor.kitchen"] = { entity_id: "sensor.kitchen", state: "20.5", attributes: { unit_of_measurement: "°C" }, last_changed: iso(now) };
     this.dark = dark;
     this.data = scene(name, now, { admin, tablet, ...(admin && !tablet ? { needs_code: false } : {}) });
   }
 
   layout() {
-    return { theme: this.dark ? "dark" : "light", slots, places: [], cars: [], sections: ["status", "household", "rooms", "forecast", "energy", "water", "cars"].map((key) => ({ key, visible: true })),
-      people: this.empty ? [] : [{ id: "p1", entity: "person.sam", name: "Sam", tracker: null, battery: null, charging: null }], rooms: this.empty ? [] : [{ id: "r1", name: "Kitchen", temperature: null, humidity: null, light_level: null, controls: [] }] };
+    return { theme: this.dark ? "dark" : "light", slots: this.empty ? slots : { ...slots, demand: "sensor.demand" }, places: [], cars: [], sections: ["status", "household", "rooms", "forecast", "energy", "water", "cars"].map((key) => ({ key, visible: true })),
+      people: this.empty ? [] : [{ id: "p1", entity: "person.sam", name: "Sam", tracker: null, battery: null, charging: null }], rooms: this.empty ? [] : [{ id: "r1", name: "Kitchen", temperature: "sensor.kitchen", humidity: null, light_level: null, controls: [] }] };
   }
 
   get hass() {
-    return { states: { ...this.states }, connected: this.connected, connection: this.connection ??= this.link(), user: { is_admin: this.admin }, config: { time_zone: "Europe/London" }, themes: { darkMode: this.dark }, dockedSidebar: "docked", callWS: (message) => this.callWS(message), callService: async () => {} };
+    return { states: { ...this.states }, connected: this.connected, connection: this.connection ??= this.link(), user: { is_admin: this.admin }, config: this.config ??= { time_zone: "Europe/London", country: "GB" }, locale: this.locale ??= { language: "en-GB", time_format: this.twelve ? "12" : "24" }, themes: { darkMode: this.dark }, dockedSidebar: "docked", callWS: (message) => this.callWS(message), callService: async () => {} };
   }
 
   link() {
@@ -113,7 +115,7 @@ export class FakeSecurity {
     this.listeners["house_lookout/security/subscribe"]?.({ ...structuredClone(this.data), now: Date.now() / 1000 });
   }
 
-  become(name) { this.send(scene(name, Date.now() / 1000, { admin: this.admin, tablet: this.tablet })); }
+  become(name) { this.send(scene(name, Date.now() / 1000, { admin: this.admin, tablet: this.tablet, needs_code: this.data.needs_code })); }
 
   code(message) {
     if (!this.data.needs_code) return;
