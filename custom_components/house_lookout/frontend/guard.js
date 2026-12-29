@@ -7,6 +7,7 @@ const SECURITY = "house_lookout/security";
 const STILLS_EVERY = 10_000;
 const STILL_OLD = 35_000;
 const LIVE_RETRY = 5 * MINUTE;
+const PICTURES_RENEW = 45 * 60_000;
 const LIVE_RENEW = 30 * MINUTE; // A stream left open all night slowly fills an old tablet's memory.
 const LEFT_ALONE = 2 * MINUTE;
 const NO_ANSWER = "No answer from Home Assistant. Check whether it worked, then try again.";
@@ -317,17 +318,23 @@ export class Guard {
     }, () => { if (this._historyFrom === from) view.history = { ...view.history, failed: true }; }).finally(() => { this._historyBusy = false; this.page._draw(); });
   }
 
-  /** Every answer signs the pictures afresh. Keep the addresses that already loaded, so nothing flickers or loads twice. */
+  /**
+   * Every answer signs the pictures afresh, for an hour. Keep the addresses that already loaded,
+   * so nothing flickers or loads twice, but never until they run out.
+   */
   _events(events) {
     const { view } = this;
     const old = view.pictures;
+    const now = performance.now();
+    const renew = now - (this._signed ?? now) > PICTURES_RENEW;
+    if (renew || this._signed === undefined) this._signed = now;
     this._fresh = new Map();
     view.pictures = new Map();
     for (const event of events) {
       const url = safePicture(event.picture, this.page._hass);
       if (!url) continue;
       this._fresh.set(event.id, url);
-      const kept = old.get(event.id);
+      const kept = renew ? null : old.get(event.id);
       view.pictures.set(event.id, kept && kept.split("?")[0] === url.split("?")[0] ? kept : url);
     }
     view.history = { events: [...events].sort((a, b) => a.at - b.at), at: Date.now(), failed: false };

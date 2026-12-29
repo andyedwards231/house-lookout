@@ -315,6 +315,11 @@ test("kept picture addresses don't change with every answer, and a bad one gets 
   guard._events([event("a")]);
   guard._events([event("b")]);
   assert.match(guard.view.pictures.get("e1"), /=a$/);
+  guard._signed -= 46 * 60_000; // Before they run out.
+  guard._events([event("c")]);
+  assert.match(guard.view.pictures.get("e1"), /=c$/);
+  guard._events([event("b")]);
+  assert.match(guard.view.pictures.get("e1"), /=c$/);
   guard.badPicture("e1");
   assert.match(guard.view.pictures.get("e1"), /=b$/);
   guard.badPicture("e1");

@@ -10,7 +10,7 @@ from typing import Any
 import probatio as vol
 from aiohttp import web
 from homeassistant.components import websocket_api
-from homeassistant.components.http import HomeAssistantView
+from homeassistant.components.http import KEY_AUTHENTICATED, HomeAssistantView
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.core import HomeAssistant, callback
 
@@ -147,9 +147,12 @@ class PictureView(HomeAssistantView):
 
     url = f"/api/{DOMAIN}/picture/{{picture_id}}"
     name = f"api:{DOMAIN}:picture"
+    requires_auth = False  # Checked below, because an address that ran out isn't a failed login.
 
     async def get(self, request: web.Request, picture_id: str) -> web.StreamResponse:
         """Send a picture. An ID is only ever looked up, never made into a path."""
+        if not request.get(KEY_AUTHENTICATED):
+            raise web.HTTPForbidden
         lookout = request.app["hass"].data.get(LOOKOUT)
         path = None
         if lookout and re.fullmatch(r"[0-9a-f]{32}", picture_id):

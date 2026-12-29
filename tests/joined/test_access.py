@@ -169,7 +169,7 @@ async def test_pictures_need_signing_in(home, hass_client_no_auth):
     signed = event["picture"]
     plain = signed.split("?")[0]
     stranger = await hass_client_no_auth()
-    assert (await stranger.get(plain)).status == 401
+    assert (await stranger.get(plain)).status == 403
     answer = await stranger.get(signed)
     assert answer.status == 200 and (await answer.read()).startswith(b"from camera.")
     assert "no-store" in answer.headers["Cache-Control"]
