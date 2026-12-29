@@ -1,4 +1,4 @@
-"""What the house pages shows: its rules, its links to entities and its live form.
+"""What the house pages show: the rules, the links to entities and the live form.
 
 A link to an entity is {"id": registry ID or None, "entity_id": last known name}.
 The registry ID survives a rename. The name is the fallback for entities that are

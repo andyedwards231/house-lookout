@@ -19,18 +19,107 @@ export const offline = (state) => !state || ["unavailable", "unknown"].includes(
 const reading = (state) => (offline(state) ? null : num(state.state));
 const sentence = (value) => value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
 const plain = (value) => sentence(String(value).replaceAll("_", " "));
-const signed = (value, digits) => value.toFixed(digits).replace(/^-(?=0(\.0*)?$)/, "").replace("-", "−");
-const trimmed = (value) => signed(value, 1).replace(/\.0$/, "");
+
+/* ---------- The home's own language, money and units ---------- */
+
+const MINOR = { GBP: "p", EUR: "c", USD: "¢", CAD: "¢", AUD: "c", NZD: "c", ZAR: "c", DKK: " øre", SEK: " öre", NOK: " øre", CHF: " Rp.", PLN: " gr" };
+const SIGNS = { "£": "GBP", "€": "EUR" };
+const NUMBERS = { comma_decimal: "en-US", decimal_comma: "de", space_comma: "fr", quote_decimal: "de-CH", none: "en-US" };
+const FIRST_DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+
+function localeFor(language, country) {
+  try {
+    const found = new Intl.Locale(language || "en-GB");
+    return found.region || !country ? found : new Intl.Locale(found.toString(), { region: country });
+  } catch { return new Intl.Locale("en-GB"); }
+}
+
+function describe(locale = {}, config = {}, units = []) {
+  const found = localeFor(locale.language, config.country);
+  const tag = found.toString();
+  const uk = (config.country ?? found.region) === "GB";
+  const numbers = locale.number_format === "system" ? undefined : NUMBERS[locale.number_format] ?? localeFor(locale.language).toString();
+  const named = units.map((unit) => String(unit ?? "").split("/")[0].trim()).map((head) => SIGNS[head] ?? (/^[A-Z]{3}$/.test(head) ? head : null)).find(Boolean);
+  const currency = named ?? config.currency ?? null;
+  const format = (digits) => new Intl.NumberFormat(numbers, { style: "currency", currency, currencyDisplay: "narrowSymbol", useGrouping: false, ...(digits === undefined ? {} : { minimumFractionDigits: digits, maximumFractionDigits: digits }) });
+  let usual = null;
+  try { usual = format(); } catch { /* No currency that anyone knows. */ }
+  const hours = { 12: true, 24: false }[locale.time_format];
+  const day = FIRST_DAYS.indexOf(locale.first_weekday);
+  return {
+    tag, currency, usual, format,
+    british: found.language === "en" && found.region === "GB",
+    // The United Kingdom drives in miles, even with everything else in metric.
+    uk, miles: uk || config.unit_system?.length === "mi",
+    point: new Intl.NumberFormat(numbers).formatToParts(1.5).find((part) => part.type === "decimal").value,
+    minor: currency === "EUR" && ["de", "nl"].includes(found.language) ? " ct" : MINOR[currency] ?? null,
+    digits: usual?.resolvedOptions().maximumFractionDigits ?? 2, symbol: usual?.formatToParts(1).find((part) => part.type === "currency")?.value,
+    twelve: hours ?? new Intl.DateTimeFormat(locale.time_format === "system" ? undefined : tag, { hour: "numeric" }).resolvedOptions().hour12,
+    firstDay: day >= 0 ? day : (found.getWeekInfo?.() ?? found.weekInfo ?? { firstDay: 1 }).firstDay % 7,
+  };
+}
+
+let home = describe();
+let homeKey = "";
+
+/** Follow the language, number and time settings of whoever is looking, and the home's currency and units. */
+export function useHome(hass, layout) {
+  const { locale, config } = hass ?? {};
+  // The sensors know what money they are in, even when Home Assistant's currency was never set.
+  const units = ["rate", "cost_electricity", "cost_gas", "rates_today"].map((key) => hass?.states?.[layout?.slots[key]]?.attributes?.unit_of_measurement);
+  const key = JSON.stringify([locale, config?.country, config?.currency, config?.unit_system?.length, units]);
+  if (key === homeKey) return;
+  homeKey = key;
+  home = describe(locale, config, units);
+}
+
+export const currencyNow = () => home.currency;
+
+/** A number with a proper minus sign and the reader's decimal point. "-0.0" is just zero. */
+const write = (number) => number.replace(/^-(?=0(\.0*)?$)/, "").replace("-", "−").replace(".", home.point);
+const signed = (value, digits) => write(value.toFixed(digits));
+/** Up to so many decimal places, without zeros at the end. */
+const trimmed = (value, digits = 1) => write(String(Number(value.toFixed(digits))));
 
 export const DASH = "–";
-export const degrees = (value, digits = 1) => (value === null || value === undefined ? DASH : `${signed(value, digits)}°`);
-export const pence = (value) => (value === null || value === undefined ? DASH : `${trimmed(value)}p`);
-export const pounds = (value) => (value === null || value === undefined ? DASH : `${value < -0.004 ? "−" : ""}£${Math.abs(value).toFixed(2)}`);
-export const money = (value) => (value !== null && value !== undefined && Math.abs(value) < 0.995 ? `${signed(value * 100, 0)}p` : pounds(value));
-export const percent = (value) => (value === null || value === undefined ? DASH : `${Math.round(value)}%`);
-export const volume = (value, unit = "m³", digits = 2) => (value === null || value === undefined ? DASH : `${signed(value, digits)} ${unit}`);
+const missing = (value) => value === null || value === undefined;
+export const decimal = (value, digits) => (missing(value) ? DASH : signed(value, digits));
+export const short = (value, digits) => (missing(value) ? DASH : trimmed(value, digits));
+export const degrees = (value, digits = 1) => (missing(value) ? DASH : `${signed(value, digits)}°`);
+
+/** An amount in the main unit, such as £1.20. */
+export function cash(value, digits = home.digits) {
+  if (missing(value)) return DASH;
+  const rounded = Number(value.toFixed(digits)) || 0;
+  return home.usual ? (digits === home.digits ? home.usual : home.format(digits)).format(rounded).replace("-", "−") : signed(rounded, digits);
+}
+/** A price in small units, such as 27.4p. Money without small units is written in full. */
+export function priceText(value) {
+  if (missing(value)) return DASH;
+  return home.minor ? `${trimmed(value)}${home.minor}` : cash(value, Math.max(1, home.digits));
+}
+export const money = (value) => (!missing(value) && home.minor && Math.abs(value) < 0.995 ? `${signed(value * 100, 0)}${home.minor}` : cash(value));
+
+/** What a unit such as "p/kWh" or "EUR/MWh" says about its number, or null when it isn't money. */
+function moneyUnit(unit) {
+  const [head, per] = String(unit ?? "").split("/").map((part) => part.trim());
+  const small = /^(p|pence|c|ct|cents?|¢|øre|öre|gr|rp\.?)$/i.test(head);
+  if (!small && !/^([A-Z]{3}|\p{Sc}|kr\.?)$/u.test(head) && (!head || head !== home.symbol)) return null;
+  return { small, times: { MWh: 0.001, Wh: 1000 }[per] ?? 1 };
+}
+function inMain(value, unit) {
+  const found = moneyUnit(unit);
+  return found && value * found.times * (found.small ? 0.01 : 1);
+}
+function inSmall(value, unit) {
+  const found = moneyUnit(unit);
+  return found && value * found.times * (home.minor ? (found.small ? 1 : 100) : found.small ? 0.01 : 1);
+}
+
+export const percent = (value) => (missing(value) ? DASH : `${Math.round(value)}%`);
+export const volume = (value, unit = "m³", digits = ["L", "gal"].includes(unit) ? 0 : 2) => (missing(value) ? DASH : `${signed(value, digits)} ${unit}`);
 export function watts(value, unit = "W") {
-  if (value === null || value === undefined) return DASH;
+  if (missing(value)) return DASH;
   const power = unit === "kW" ? value * 1000 : value;
   return Math.abs(power) >= 1000 ? `${signed(power / 1000, 1)} kW` : `${signed(power, 0)} W`;
 }
@@ -52,7 +141,7 @@ export function safePicture(value, hass) {
   }
 }
 
-/* ---------- Time, always in Home Assistant's own time zone ---------- */
+/* ---------- Time, always in Home Assistant's own time zone, or the screen's when that isn't known ---------- */
 
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
@@ -92,12 +181,21 @@ export function startOfDay(time, zone, days = 0) {
   return moment(year, month, day + days, 0, zone);
 }
 
+/** A date or time in the reader's own language. */
+function inWords(time, zone, options) {
+  const { year, month, day, hour, minute } = zoned(time, zone);
+  return new Intl.DateTimeFormat(home.tag, { numberingSystem: "latn", ...options, timeZone: "UTC" }).format(Date.UTC(year, month - 1, day, hour, minute));
+}
+const shortDay = (weekday) => (home.british ? WEEKDAYS[weekday] : inWords(Date.UTC(2023, 0, 1 + weekday), "UTC", { weekday: "short" }));
+
 export function clock(time, zone) {
+  if (home.twelve) return inWords(time, zone, { hour: "numeric", minute: "2-digit", hour12: true });
   const { hour, minute } = zoned(time, zone);
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
 export function longDate(time, zone) {
+  if (!home.british) return inWords(time, zone, { weekday: "long", day: "numeric", month: "long" });
   const { weekday, day, month } = zoned(time, zone);
   return `${LONG_DAYS[weekday]} ${day} ${MONTHS[month - 1]}`;
 }
@@ -107,7 +205,8 @@ export function when(time, now, zone) {
   if (time === null || time === undefined) return "";
   if (time >= startOfDay(now, zone)) return clock(time, zone);
   const { weekday, day, month } = zoned(time, zone);
-  return time >= startOfDay(now, zone, -6) ? WEEKDAYS[weekday] : `${day} ${MONTHS[month - 1].slice(0, 3)}`;
+  if (time >= startOfDay(now, zone, -6)) return shortDay(weekday);
+  return !home.british ? inWords(time, zone, { day: "numeric", month: "short" }) : `${day} ${MONTHS[month - 1].slice(0, 3)}`;
 }
 
 /** Labels at midnight, 06:00, noon and 18:00 along a chart. */
@@ -117,7 +216,7 @@ export function hourMarks(start, end, zone) {
   for (let days = 0; days < 3; days += 1) {
     for (const hour of [0, 6, 12, 18]) {
       const time = moment(year, month, day + days, hour, zone);
-      const label = { 0: "Midnight", 12: "Noon" }[hour] ?? `${String(hour).padStart(2, "0")}:00`;
+      const label = { 0: "Midnight", 12: "Noon" }[hour] ?? clock(time, zone);
       if (time >= start && time <= end) marks.push({ at: (time - start) / (end - start), label });
     }
   }
@@ -144,7 +243,8 @@ export function weatherLine(state) {
   const parts = [];
   if (num(temperature) !== null) parts.push(degrees(num(temperature), 0));
   parts.push(WEATHER[state.state] ?? state.state.replaceAll("-", " "));
-  if (num(wind) !== null && TO_MPH[unit]) parts.push(`wind ${Math.round(num(wind) * TO_MPH[unit])} mph`);
+  if (num(wind) !== null && home.uk && TO_MPH[unit]) parts.push(`wind ${Math.round(num(wind) * TO_MPH[unit])} mph`);
+  else if (num(wind) !== null && text(unit)) parts.push(`wind ${Math.round(num(wind))} ${unit}`);
   return parts.join(", ");
 }
 
@@ -160,11 +260,24 @@ export function heatingText(status, climate) {
   return target === null ? mode : `${mode}, ${degrees(target)}`;
 }
 
+/** The price now in small units, from the sensor or else the price list. */
 export function rateNow(state, slots = [], now = 0) {
   const value = reading(state);
-  if (value !== null) return /^(GBP|£)/.test(state.attributes.unit_of_measurement ?? "") ? value * 100 : value;
-  const slot = slots.find((s) => s.start <= now && s.end > now);
-  return slot ? slot.price : null;
+  const price = value === null ? null : inSmall(value, state.attributes.unit_of_measurement);
+  return price ?? slots.find((s) => s.start <= now && s.end > now)?.price ?? null;
+}
+
+/** A number whose unit isn't money is shown as it is, without guessing. */
+const asGiven = (state) => (reading(state) === null ? null : [short(reading(state), 2), text(state.attributes.unit_of_measurement)].filter(Boolean).join(" "));
+
+export function rateText(state, slots, now) {
+  const price = rateNow(state, slots, now);
+  return price === null ? asGiven(state) : priceText(price);
+}
+
+export function costView(state) {
+  const value = reading(state) === null ? null : inMain(reading(state), state.attributes.unit_of_measurement);
+  return { value, brief: value === null ? asGiven(state) ?? DASH : money(value), full: value === null ? asGiven(state) ?? DASH : cash(value) };
 }
 
 export function statusItems(hass, slots, prices, now) {
@@ -172,8 +285,8 @@ export function statusItems(hass, slots, prices, now) {
   const items = [];
   const add = (key, label, value, hot = false) => { if (slots[key]) items.push({ key, label, value, hot }); };
   add("mode", "Mode", offline(at("mode")) ? "Offline" : at("mode").state);
-  const rate = rateNow(at("rate"), prices, now);
-  if (slots.rate || prices.length) items.push({ key: "rate", label: "Electricity rate", value: rate === null ? "Offline" : pence(rate), hot: false });
+  const rate = rateText(at("rate"), prices, now);
+  if (slots.rate || prices.length) items.push({ key: "rate", label: "Electricity rate", value: rate ?? "Offline", hot: false });
   const demand = reading(at("demand"));
   add("demand", "Using now", demand === null ? "Offline" : watts(demand, at("demand").attributes.unit_of_measurement));
   add("climate", "Heating", heatingText(at("heating_status"), at("climate")));
@@ -216,7 +329,7 @@ export function detailText(hass, detail) {
   const unit = state.attributes.unit_of_measurement;
   const value = num(state.state);
   if (value === null) return label ? `${label}: ${plain(state.state)}` : HEATING[state.state] ?? plain(state.state);
-  const shown = ["W", "kW"].includes(unit) ? watts(value, unit) : unit === "%" ? percent(value) : unit === "°C" ? degrees(value) : `${trimmed(value)}${unit ? ` ${unit}` : ""}`;
+  const shown = ["W", "kW"].includes(unit) ? watts(value, unit) : unit === "%" ? percent(value) : ["°C", "°F"].includes(unit) ? degrees(value) : `${trimmed(value)}${unit ? ` ${unit}` : ""}`;
   if (label) return `${label} at ${shown}`;
   return state.attributes.device_class === "battery" ? `${shown} battery` : shown;
 }
@@ -334,13 +447,14 @@ function placeName(hass, state, places) {
   return value.toLowerCase() === "home" ? "Home" : (zone && text(hass.states[zone]?.attributes?.friendly_name)) || value;
 }
 
+/** Speed in the units of the road signs here. */
 function speedOf(hass, attributes, fromLife360) {
   const speed = num(attributes.speed);
   if (speed === null || speed < 0) return null;
   // Life360 reports km/h when Home Assistant uses kilometres, and mph otherwise.
   const length = hass.config?.unit_system?.length;
   const unit = attributes.speed_unit ?? (fromLife360 ? { km: "km/h", mi: "mph" }[length] : null);
-  return TO_MPH[unit] ? Math.round(speed * TO_MPH[unit]) : null;
+  return TO_MPH[unit] ? Math.round((speed * TO_MPH[unit]) / (home.miles ? 1 : TO_MPH["km/h"])) : null;
 }
 
 export const STALE_MINUTES = 120;
@@ -365,7 +479,7 @@ export function readPerson(hass, person, places, now) {
   const friendly = text(own?.attributes?.friendly_name) ?? text(tracker?.attributes?.friendly_name);
   const name = text(person.name) ?? friendly?.replace(/^Life360\s+/i, "") ?? humanise(person.entity);
   const result = {
-    id: person.id, name, initial: (Array.from(name)[0] ?? "?").toLocaleUpperCase("en-GB"), entity: person.entity, tracker: trackerId,
+    id: person.id, name, initial: (Array.from(name)[0] ?? "?").toLocaleUpperCase(home.tag), entity: person.entity, tracker: trackerId,
     pictures: [own?.attributes?.entity_picture, tracker?.attributes?.entity_picture].map((url) => safePicture(url, hass)).filter(Boolean),
     kind: "missing", place: null, since: null, seen: trackerSeen ?? personSeen, speed: null, battery: null, charging: false,
   };
@@ -423,22 +537,24 @@ export function packRows(groups, most = 4) {
 export const faceLines = (rows, most = 4) => rows.reduce((sum, row) => sum + Math.max(...row.groups.map((g) => Math.ceil(g.people.length / (g.people.length > most ? 5 : most)))), 0);
 
 export function personNote(person, now, zone) {
-  if (person.kind === "driving") return person.speed === null ? "No speed" : `${person.speed} mph`;
+  if (person.kind === "driving") return person.speed === null ? "No speed" : `${person.speed} ${home.miles ? "mph" : "km/h"}`;
   if (person.kind === "stale") return when(person.seen, now, zone);
   return person.kind === "place" ? when(person.since, now, zone) : "";
 }
 
 /* ---------- Electricity prices ---------- */
 
-/** The next 24 hours of prices in pence, from today's and tomorrow's lists together. */
+/** The next 24 hours of prices in small units, from today's and tomorrow's lists together. */
 export function priceSlots(states, now) {
   const found = new Map();
   for (const state of states) {
     if (offline(state) || !Array.isArray(state.attributes.rates)) continue;
+    const unit = state.attributes.unit_of_measurement;
+    const scale = home.minor ? 100 : 1;
     for (const rate of state.attributes.rates) {
       const [start, end, value] = [timeOf(rate?.start), timeOf(rate?.end), num(rate?.value_inc_vat)];
       if (start === null || end === null || value === null || end <= start) continue;
-      if (end > now && start < now + DAY) found.set(start, { start, end, price: Math.round(value * 1e4) / 100 });
+      if (end > now && start < now + DAY) found.set(start, { start, end, price: Math.round((inMain(value, unit) ?? value) * 1e4) / (1e4 / scale) });
     }
   }
   return [...found.values()].sort((a, b) => a.start - b.start);
@@ -460,7 +576,7 @@ export function priceNote(slots, now, zone) {
   }
   if (slots.length < 2) return "";
   const cheapest = slots.reduce((best, slot) => (slot.price < best.price ? slot : best));
-  return cheapest.start <= now ? `Cheapest now, ${pence(cheapest.price)}` : `Cheapest at ${clock(cheapest.start, zone)}, ${pence(cheapest.price)}`;
+  return cheapest.start <= now ? `Cheapest now, ${priceText(cheapest.price)}` : `Cheapest at ${clock(cheapest.start, zone)}, ${priceText(cheapest.price)}`;
 }
 
 /** Bars as percentages of the chart, with room below zero only when it is needed. */
@@ -468,7 +584,9 @@ export function priceBars(slots, now) {
   if (!slots.length) return null;
   const start = Math.min(slots[0].start, now);
   const end = start + DAY;
-  const high = Math.max(5, ...slots.map((slot) => slot.price)) * 1.04;
+  const high = Math.max(home.minor ? 5 : 0.05, ...slots.map((slot) => slot.price)) * 1.04;
+  // 20p is dear in Britain. Elsewhere, dear means well above the day's average.
+  const dear = home.currency === "GBP" ? 20 : (slots.reduce((sum, slot) => sum + slot.price, 0) / slots.length) * 1.25;
   const low = Math.min(0, ...slots.map((slot) => slot.price));
   const y = (price) => ((high - price) / (high - low)) * 100;
   return {
@@ -476,7 +594,7 @@ export function priceBars(slots, now) {
     bars: slots.filter((slot) => slot.start < end).map((slot) => ({
       left: ((slot.start - start) / DAY) * 100, width: ((Math.min(slot.end, end) - slot.start) / DAY) * 100,
       top: Math.min(y(slot.price), y(0)), height: Math.abs(y(slot.price) - y(0)),
-      tone: slot.price <= 0 ? "free" : slot.price > 20 ? "high" : "mid",
+      tone: slot.price <= 0 ? "free" : slot.price > dear ? "high" : "mid",
     })),
   };
 }
@@ -485,23 +603,23 @@ export function priceBars(slots, now) {
 
 export function forecast(state, now, zone) {
   const list = offline(state) || !Array.isArray(state.attributes.forecast) ? [] : state.attributes.forecast;
-  const points = list.map((row) => ({ time: timeOf(row?.datetime), hall: num(row?.temperature), outside: num(row?.outdoor_temperature), target: num(row?.target_temperature) }))
-    .filter((point) => point.time !== null && point.hall !== null && point.time >= now - 15 * MINUTE && point.time <= now + DAY)
+  const points = list.map((row) => ({ time: timeOf(row?.datetime), inside: num(row?.temperature), outside: num(row?.outdoor_temperature), target: num(row?.target_temperature) }))
+    .filter((point) => point.time !== null && point.inside !== null && point.time >= now - 15 * MINUTE && point.time <= now + DAY)
     .sort((a, b) => a.time - b.time);
   if (points.length < 2) return null;
   const night = points.filter(({ time }) => { const { hour } = zoned(time, zone); return hour >= 22 || hour < 7; });
   const every = Math.max(1, Math.ceil(points.length / 72));
   const kept = points.filter((_, i) => i % every === 0 || i === points.length - 1);
-  const values = kept.flatMap(({ hall, outside, target }) => [hall, outside, target]).filter((value) => value !== null);
+  const values = kept.flatMap(({ inside, outside, target }) => [inside, outside, target]).filter((value) => value !== null);
   return {
-    points: kept, start: kept[0].time, end: kept.at(-1).time, overnight: night.length ? Math.min(...night.map((point) => point.hall)) : null,
+    points: kept, start: kept[0].time, end: kept.at(-1).time, overnight: night.length ? Math.min(...night.map((point) => point.inside)) : null,
     low: Math.min(...values) - 1, high: Math.max(...values) + 1.5,
   };
 }
 
 /* ---------- Water ---------- */
 
-export const weekStart = (now, zone) => startOfDay(now, zone, -((zoned(now, zone).weekday + 6) % 7));
+export const weekStart = (now, zone) => startOfDay(now, zone, -((zoned(now, zone).weekday - home.firstDay + 7) % 7));
 
 export const historyPoints = (rows) => (rows ?? [])
   .map((row) => ({ value: num(row.s ?? row.state), time: num(row.lu) !== null ? row.lu * 1000 : num(row.lc) !== null ? row.lc * 1000 : timeOf(row.last_updated ?? row.last_changed) }))
@@ -510,11 +628,11 @@ export const historyPoints = (rows) => (rows ?? [])
 
 /** Water used each day this week. A day without history is null, never zero. */
 export function waterWeek(points, current, now, zone) {
-  const monday = weekStart(now, zone);
+  const begin = weekStart(now, zone);
   const today = startOfDay(now, zone);
   const days = Array.from({ length: 7 }, (_, i) => {
-    const start = startOfDay(monday, zone, i);
-    return { label: WEEKDAYS[(i + 1) % 7], start, end: startOfDay(monday, zone, i + 1), today: start === today, future: start > now, value: null };
+    const start = startOfDay(begin, zone, i);
+    return { label: shortDay((home.firstDay + i) % 7), start, end: startOfDay(begin, zone, i + 1), today: start === today, future: start > now, value: null };
   });
   let all = points ? [...points] : [];
   if (points && current !== null) all.push({ value: current, time: now });
@@ -550,8 +668,9 @@ export function waterStatus(hass, slots, now, zone) {
   const flow = reading(flowState);
   const read = slots.water_time ? (offline(stamp) ? null : recent(stamp.state, now)) : recent(meter?.last_reported ?? meter?.last_updated, now);
   const base = { flow, flowUnit: flowState?.attributes?.unit_of_measurement ?? "m³/h", value: reading(meter), unit: meter?.attributes?.unit_of_measurement ?? "m³", read };
-  if (base.value === null) return { ...base, flow: null, short: "Meter offline", long: "The meter is offline", warn: true };
+  if (slots.water_meter && base.value === null) return { ...base, flow: null, short: "Meter offline", long: "The meter is offline", warn: true };
   if (problem?.state === "on") return { ...base, short: "Check the meter", long: "The meter reports a problem", warn: true };
+  if (!slots.water_meter) return { ...base, short: flow === null ? "" : flow > 0 ? "Running" : "Not running", long: "", warn: false };
   if (read === null) return { ...base, short: "Reading time not known", long: "Reading time not known", warn: true };
   if (now - read >= METER_LATE) return { ...base, flow: null, short: `Not read since ${when(read, now, zone)}`, long: `Not read since ${when(read, now, zone)}`, warn: true };
   const fine = slots.water_problem && offline(problem) ? "status not known" : "meter OK";
@@ -566,11 +685,12 @@ export function waterStatus(hass, slots, now, zone) {
 
 export function carView(hass, car) {
   const [battery, range] = [stateOf(hass, car.battery), stateOf(hass, car.range)];
-  const miles = reading(range);
-  const unit = range?.attributes?.unit_of_measurement;
+  const reach = reading(range);
+  const unit = range?.attributes?.unit_of_measurement === "km" ? "km" : "mi";
+  const wanted = home.miles ? "mi" : "km";
   return {
     name: car.name, battery: reading(battery), offline: Boolean(car.battery) && reading(battery) === null,
-    range: miles === null ? null : `${Math.round(unit === "km" ? miles / 1.609344 : miles)} mi`,
+    range: reach === null ? null : `${Math.round(unit === wanted ? reach : unit === "km" ? reach / 1.609344 : reach * 1.609344)} ${wanted}`,
   };
 }
 
@@ -597,6 +717,32 @@ export function arrange(sections) {
   }
   const place = shown.indexOf("status");
   return { status: place < 0 ? null : place <= others.length / 2 ? "top" : "bottom", left: sides[0].keys, middle, right: sides[1].keys };
+}
+
+/* ---------- What there is to show ---------- */
+
+const NEEDS = {
+  status: ["mode", "rate", "demand", "climate", "parcel", "bin", "rates_today", "rates_tomorrow"], forecast: ["forecast"],
+  energy: ["rate", "rates_today", "rates_tomorrow", "cost_electricity", "cost_gas"], water: ["water_meter", "water_flow", "water_camera"],
+};
+export const hasAny = (layout, ...keys) => keys.some((key) => layout.slots[key]);
+const hasRooms = (layout) => layout.rooms.some((room) => room.temperature || room.humidity || room.light_level || room.controls.length);
+
+/** Whether anything has been chosen for a section of the Home page. */
+export function hasSection(layout, key) {
+  if (key === "household") return layout.people.length > 0;
+  if (key === "cars") return layout.cars.length > 0;
+  return key === "rooms" ? hasRooms(layout) : hasAny(layout, ...NEEDS[key]);
+}
+export const shownSections = (layout) => layout.sections.filter((section) => section.visible && hasSection(layout, section.key));
+
+/** The pages with nothing to show, as a set of tab keys. */
+export function emptyTabs(layout) {
+  const full = {
+    home: shownSections(layout).length > 0, rooms: hasRooms(layout),
+    energy: hasAny(layout, "demand", ...NEEDS.energy, ...NEEDS.water), map: layout.people.length > 0,
+  };
+  return new Set(Object.keys(full).filter((key) => !full[key]));
 }
 
 /** Every entity whose state changes what is drawn. */
