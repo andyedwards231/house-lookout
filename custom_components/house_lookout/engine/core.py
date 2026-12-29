@@ -1,0 +1,1160 @@
+"""The security rules: part 2 of docs/ARCHITECTURE.md.
+
+Plain Python that never sleeps and never reads a clock. Everything that happens later is
+a deadline in `_deadlines`, and `_advance` meets them one at a time, in order of time.
+"""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Callable, Iterator
+from typing import Any
+
+from .state import Inner, On, Sign, Siren, State, Track, dump, load, shift
+from .types import (
+    Action,
+    Area,
+    Arrived,
+    CarHome,
+    Clear,
+    Config,
+    Device,
+    Event,
+    Kind,
+    Level,
+    LightFlash,
+    LightOn,
+    LightRestore,
+    Mode,
+    ModeIs,
+    Opened,
+    Press,
+    Pressed,
+    Quieten,
+    Record,
+    Seen,
+    SetMode,
+    SirenOff,
+    SirenOn,
+    Snapshot,
+    Step,
+    Tell,
+    Upstairs,
+)
+
+AWAY_WAIT = 60  # Inside isn't watched until this long after Away is turned on.
+INDOORS_SECONDS = 60  # A door opened this soon after movement indoors was opened from indoors.
+HAND_SIREN_SECONDS = 60
+CAR_SECONDS = 300
+TRAP_SECONDS = 300  # After a door with no code, movement inside is a break-in for this long.
+ONE_SIGN_SECONDS = 600
+CHECKING_SECONDS = 600
+BREAK_IN_SECONDS = 1800  # With nothing seen.
+SHOT_SECONDS = 10
+SHOTS = 6
+CLOCK_JITTER = 5  # A clock put back further than this moves every deadline with it.
+ALMOST = 1e-3  # Seconds. Unix times lose the last digits of a fraction.
+
+LEVELS = list(Level)
+COUNTING = (Level.ENTRY, Level.WARNING)
+SERIOUS = (Level.ENTRY, Level.WARNING, Level.BREAK_IN, Level.CHECKING)
+BREAK_IN_SIRENS = ""
+
+
+class Engine:
+    """Decides what to do about what happens. The caller does it."""
+
+    def __init__(self, config: Config, memory: dict[str, Any] | None, now: float) -> None:
+        self._use(config)
+        self._out: list[Action] = []
+        self._real = now  # The caller's time. A late tick works through earlier ones.
+        self._started = memory is None
+        self._unreadable = False
+        self._s = State(now=now, since=now)
+        if memory is not None:
+            try:
+                self._s = load(copy.deepcopy(memory))
+            except AttributeError, KeyError, TypeError, ValueError:
+                self._unreadable = True
+
+    # ---------- What the caller uses ----------
+
+    def handle(self, event: Event, now: float) -> list[Action]:
+        now = self._begin(now)
+        # Whoever says it's them comes before a countdown that ran out but wasn't acted on.
+        if not (self._calls_off(event) and self._counting()):
+            self._advance(now, including=False)
+        self._s.now = now
+        match event:
+            case SetMode():
+                self._set_mode(event.mode, event.by, event.automatic)
+            case Seen():
+                self._seen(event)
+            case Opened():
+                self._opened(event)
+            case Upstairs():
+                self._upstairs(event)
+            case Arrived():
+                self._arrived()
+            case CarHome():
+                self._car_home(event)
+            case Device():
+                self._device(event)
+            case Pressed():
+                self._pressed(event)
+            case Quieten():
+                self._quieten(event.area)
+        self._advance(now)
+        return self._finish(now)
+
+    def tick(self, now: float) -> list[Action]:
+        now = self._begin(now)
+        self._advance(now)
+        return self._finish(now)
+
+    def wake_at(self) -> float | None:
+        if not self._started:
+            return self._s.now
+        return min((when for when, _ in self._deadlines()), default=None)
+
+    def start(self, now: float) -> list[Action]:
+        if self._started:
+            return []
+        now = self._begin(now, starting=True)
+        self._restart(now)
+        self._advance(now)
+        return self._finish(now)
+
+    def reconfigure(self, config: Config, now: float) -> list[Action]:
+        now = self._begin(now)
+        self._advance(now)
+        self._s.now = now
+        self._use(config)
+        # Which devices were taken out isn't known here. One left on would count for ever.
+        self._forget_seen(now)
+        self._fit()
+        self._advance(now)
+        return self._finish(now)
+
+    def memory(self) -> dict[str, Any]:
+        return dump(self._s)
+
+    def view(self, now: float) -> dict[str, Any]:
+        s = self._s
+        practice = self._config.practice_until
+        inner = s.inner
+        countdown = None
+        if inner is not None and inner.level in COUNTING:
+            countdown = {
+                "kind": str(inner.level),
+                "ends": inner.ends,
+                "seconds": inner.seconds,
+            }
+        sirens = None
+        if s.sirens:
+            area = BREAK_IN_SIRENS if BREAK_IN_SIRENS in s.sirens else next(iter(s.sirens))
+            siren = s.sirens[area]
+            sirens = {"until": siren.until, "area": area or None, "started": siren.started}
+        return {
+            "mode": str(s.mode),
+            "level": str(s.level),
+            "since": s.since,
+            "practice_until": practice if practice is not None and now < practice else None,
+            "countdown": countdown,
+            "sirens": sirens,
+            "hold_until": s.hold_until if s.hold_until and now < s.hold_until else None,
+            "inside": s.inside,
+            "incident": self._view_incident(now),
+            "areas": [self._view_area(area) for area in self._config.areas],
+        }
+
+    # ---------- Time ----------
+
+    def _begin(self, now: float, starting: bool = False) -> float:
+        s = self._s
+        self._out = []
+        if now < s.now - CLOCK_JITTER:
+            shift(s, now - s.now)
+        now = max(now, s.now)
+        self._real = now
+        if not self._started and not starting:
+            self._restart(now)
+        return now
+
+    def _finish(self, now: float) -> list[Action]:
+        s = self._s
+        s.now = now
+        level = self._level()
+        if level != s.level:
+            s.level = level
+            s.since = now
+        live = {s.outside, s.inner.incident if s.inner else None, *s.car_incidents.values()}
+        s.log = {incident: log for incident, log in s.log.items() if incident in live}
+        out, self._out = self._out, []
+        return out
+
+    def _advance(self, now: float, including: bool = True) -> None:
+        """Meet every deadline up to now, each at its own time."""
+        while True:
+            due = min(self._deadlines(), key=lambda deadline: deadline[0], default=None)
+            if due is None or due[0] > now or (due[0] == now and not including):
+                return
+            when, act = due
+            self._s.now = max(self._s.now, when)
+            act()
+
+    def _deadlines(self) -> Iterator[tuple[float, Callable[[], None]]]:
+        """Everything still to come. At the same moment, the first one here goes first."""
+        s = self._s
+        for area, siren in s.sirens.items():
+            yield siren.until, lambda area=area: self._sirens_end([area])
+        if s.hold_until is not None:
+            yield s.hold_until, self._hold_ends
+        watching_from = self._watching_from()
+        if watching_from is not None:
+            yield watching_from, self._start_watching
+        inner = s.inner
+        if inner is not None:
+            if inner.shot is not None:
+                yield inner.shot, self._shoot
+            if inner.level is Level.BREAK_IN:
+                quiet_from = max(inner.started, s.last_seen)
+                if BREAK_IN_SIRENS not in s.sirens:
+                    yield quiet_from + BREAK_IN_SECONDS, self._end_inner
+            elif inner.ends is not None:
+                yield inner.ends, self._stage_ends
+        for area, told in s.cars.items():
+            yield told + CAR_SECONDS, lambda area=area: self._car_over(area)
+        for area, track in s.tracks.items():
+            if track.off is not None:
+                yield (
+                    track.off + self._config.resume_seconds,
+                    lambda area=area: self._end_track(area, left=True),
+                )
+            elif s.hold_until is None and track.fired < 2:
+                limit = self._areas[area].second if track.fired else self._areas[area].first
+                wait = max(0.0, limit - track.count) / self._speed(area)
+                yield track.at + wait, lambda area=area: self._stayed(area)
+
+    # ---------- Modes ----------
+
+    def _set_mode(self, mode: Mode, by: str = "", automatic: bool = False) -> None:
+        s = self._s
+        if mode == s.mode or (automatic and self._level() in SERIOUS):
+            return
+        watched_before = {area.id for area in self._config.areas if self._watched(area)}
+        s.mode = mode
+        s.leaving_until = None
+        if mode is Mode.OFF:
+            self._all_over()
+        self._do(ModeIs(mode, by))
+        self._record("mode", params={"mode": str(mode), "by": by})
+        if mode is Mode.OFF:
+            return
+        inner = s.inner
+        # Going from Night to Away needs no code, so it can't be a way to stop the sirens.
+        if inner is not None and BREAK_IN_SIRENS not in s.sirens:
+            if inner.level in (Level.BREAK_IN, Level.CHECKING):
+                self._end_inner()
+        for area in self._config.areas:
+            if area.id in watched_before:
+                if not self._watched(area) and area.id in s.tracks:
+                    self._end_track(area.id)
+            else:
+                for on in s.seen.get(area.id, {}).values():
+                    on.counts = False
+            if (
+                area.kind is Kind.WAY_IN
+                and self._watched(area)
+                and s.open.get(area.id)
+                and not self._counting()
+            ):
+                self._tell("left_open", Level.QUIET, area.id, devices=list(s.open[area.id]))
+        if mode is Mode.AWAY and not automatic:
+            s.leaving_until = s.now + AWAY_WAIT
+        s.signs = {}
+        s.gone_up = bool(s.upstairs)
+        s.inside = "waiting" if self._inside_areas() else "off"
+        s.inside_since = s.now
+
+    def _all_over(self) -> None:
+        """The mode is Off now. Nothing is left going."""
+        s = self._s
+        if s.sirens:
+            self._do(SirenOff())
+            s.sirens = {}
+        for area in list(s.tracks):
+            self._end_track(area)
+        for area in list(s.cars):
+            self._car_over(area)
+        if s.inner is not None:
+            self._end_inner()
+        for incident in s.showing:
+            self._do(Clear(incident))
+        s.showing = []
+        s.signs = {}
+        s.one_sign_at = None
+        s.inside = "off"
+
+    # ---------- Seen ----------
+
+    def _seen(self, event: Seen) -> None:
+        s = self._s
+        area = self._areas.get(event.area)
+        if area is None or not self._usable(event.device):
+            return
+        devices = s.seen.setdefault(area.id, {})
+        if event.on == (event.device in devices):
+            return  # It has said so already.
+        track = s.tracks.get(area.id)
+        if track is not None:
+            track.count = self._count(area.id, s.now)
+            track.at = s.now
+        if event.on:
+            devices[event.device] = On(event.person)
+        else:
+            del devices[event.device]
+        s.changed[area.id] = s.now
+        if self._watched(area):
+            s.last_seen = s.now
+        if area.kind is Kind.INSIDE:
+            self._seen_inside(area, event)
+        elif event.on:
+            self._seen_outside(area, event)
+        elif track is not None:
+            self._gone_quiet(area.id, track)
+
+    def _seen_outside(self, area: Area, event: Seen) -> None:
+        s = self._s
+        if not self._watched(area):
+            self._only_record("seen", area.id, event.device)
+            return
+        if area.kind is Kind.WAY_IN and self._from_indoors():
+            self._hold(car=True)
+        track = s.tracks.get(area.id)
+        if track is None:
+            self._start_track(area.id)
+            return
+        gap = self._config.gap_seconds
+        was_off = track.off
+        track.off = None
+        if was_off is not None:
+            if s.now - was_off < gap:
+                track.count += (s.now - was_off) / 2
+            else:
+                self._take_count(track)
+        if event.person and track.person_off is not None:
+            if s.now - track.person_off < gap:
+                whole = track.person_count + s.now - track.person_off
+                track.count = max(track.count, whole)
+            track.person_off = None
+
+    def _start_track(self, area: str) -> None:
+        s = self._s
+        if s.outside is None:
+            s.outside = self._new_incident()
+        track = Track(started=s.now, at=s.now)
+        self._take_count(track)
+        s.tracks[area] = track
+        self._do(LightOn(area))
+        self._do(Snapshot(area, s.outside))
+        self._record("seen", Level.SEEN, area, s.outside)
+        self._do(Step("seen", area))
+
+    def _take_count(self, track: Track) -> None:
+        """Someone who has just left another area is taken to have come here."""
+        left = [t.count for t in self._s.tracks.values() if t is not track and t.off is not None]
+        track.count = max([track.count, *left])
+
+    def _pass_on(self, track: Track) -> None:
+        """Whoever is still seen elsewhere may be the person who has just left here."""
+        for area, other in self._s.tracks.items():
+            if other.off is None:
+                count = self._count(area, self._s.now)
+                other.count = max(count, track.count)
+                other.at = self._s.now
+
+    def _gone_quiet(self, area: str, track: Track) -> None:
+        s = self._s
+        devices = s.seen.get(area, {}).values()
+        if track.person_off is None and not any(on.person for on in devices if on.counts):
+            track.person_off = s.now
+            track.person_count = track.count
+        if track.off is None and not any(on.counts for on in devices):
+            track.off = s.now
+            self._pass_on(track)
+
+    def _speed(self, area: str) -> float:
+        devices = self._s.seen.get(area, {}).values()
+        return 1.0 if any(on.person for on in devices if on.counts) else 0.5
+
+    def _count(self, area: str, now: float) -> float:
+        track = self._s.tracks[area]
+        if track.off is not None:
+            return track.count
+        return track.count + max(0.0, now - track.at) * self._speed(area)
+
+    def _stayed(self, area_id: str) -> None:
+        """The first or second time is up."""
+        s = self._s
+        area = self._areas[area_id]
+        track = s.tracks[area_id]
+        track.count = self._count(area_id, s.now)
+        track.at = s.now
+        # When both times have gone by, only the second is worth saying.
+        second = track.fired == 1 or self._count(area_id, self._real) >= area.second - ALMOST
+        track.fired = 2 if second else 1
+        buttons = (Press.FINE, Press.HAND_SIREN) if area.hand_siren else (Press.FINE,)
+        night = s.mode is Mode.NIGHT
+        level = self._track_level(track)
+        seconds = round(s.now - track.started)
+        if second:
+            loud = not track.quiet
+            self._tell(
+                "still_there",
+                level,
+                area_id,
+                s.outside,
+                urgent=loud,
+                backup=loud,
+                speak=loud and night,
+                buttons=buttons,
+                seconds=seconds,
+            )
+            if loud:
+                self._do(LightFlash(area_id))
+        else:
+            self._tell(
+                "lingering",
+                level,
+                area_id,
+                s.outside,
+                speak=night and not track.quiet,
+                buttons=buttons,
+                seconds=seconds,
+            )
+        key = "still_there" if second else "lingering"
+        self._record(key, level, area_id, s.outside, {"seconds": seconds})
+        self._do(Snapshot(area_id, s.outside))
+        self._do(Step("second" if second else "first", area_id))
+
+    def _track_level(self, track: Track) -> Level:
+        if track.fired == 0:
+            return Level.SEEN
+        return Level.URGENT if track.fired == 2 and not track.quiet else Level.LINGERING
+
+    def _end_track(self, area: str, left: bool = False) -> None:
+        s = self._s
+        track = s.tracks.pop(area)
+        self._do(LightRestore(area))
+        if left:
+            stayed = round((track.off or s.now) - track.started)
+            level = self._track_level(track)
+            self._record("left", level, area, s.outside, {"seconds": stayed})
+        if not s.tracks:
+            self._clear(s.outside)
+            s.outside = None
+        self._do(Step("over", area))
+
+    def _quieten(self, area: str) -> None:
+        track = self._s.tracks.get(area)
+        if track is not None and not track.quiet:
+            track.quiet = True
+            self._record("quieter", self._track_level(track), area, self._s.outside)
+
+    # ---------- Hold ----------
+
+    def _hold(self, car: bool) -> None:
+        s = self._s
+        s.hold_until = s.now + self._config.hold_seconds
+        if car:
+            s.car_hold_until = s.hold_until
+
+    def _hold_ends(self) -> None:
+        """Whoever is still outside is counted from now."""
+        s = self._s
+        s.hold_until = None
+        for track in s.tracks.values():
+            track.count = 0.0
+            track.at = s.now
+            track.person_off = None
+        for area in self._config.areas:
+            on = any(on.counts for on in s.seen.get(area.id, {}).values())
+            if on and area.kind is not Kind.INSIDE and self._watched(area):
+                if area.id not in s.tracks:
+                    self._start_track(area.id)
+
+    def _from_indoors(self) -> bool:
+        s = self._s
+        if s.leaving_until is not None and s.now < s.leaving_until:
+            return True  # Away was turned on by hand, and they're on their way out.
+        if s.mode is not Mode.NIGHT or s.inside == "watching":
+            return False
+        for area in self._config.areas:
+            if area.kind is Kind.INSIDE and s.seen.get(area.id):
+                return True
+        # A bedroom sensor can stay on all night, so upstairs only a change is movement.
+        moved = [when for when in (s.moved_anywhere, s.upstairs_moved) if when is not None]
+        return bool(moved) and s.now - max(moved) <= INDOORS_SECONDS
+
+    # ---------- Doors and cars ----------
+
+    def _opened(self, event: Opened) -> None:
+        s = self._s
+        area = self._areas.get(event.area)
+        if area is None or not self._usable(event.device):
+            return
+        devices = s.open.setdefault(area.id, [])
+        known = event.device in devices
+        rechecked = event.device in s.recheck
+        if rechecked:
+            s.recheck.remove(event.device)
+        if event.on == known and not (event.on and rechecked):
+            return
+        s.changed[area.id] = s.now
+        if not event.on:
+            devices.remove(event.device)
+            return
+        if not known:
+            devices.append(event.device)
+        if not self._watched(area):
+            key = "car_opened" if area.kind is Kind.CAR else "opened"
+            self._only_record(key, area.id, event.device)
+        elif area.kind is Kind.CAR:
+            self._car_opened(area, event.device)
+        elif area.kind is Kind.WAY_IN:
+            self._way_in_opened(area, event.device)
+        else:
+            self._only_record("opened", area.id, event.device)
+
+    def _car_opened(self, area: Area, device: str) -> None:
+        s = self._s
+        held = s.car_hold_until is not None and s.now < s.car_hold_until
+        if held or area.id in s.car_away or area.id in s.cars:
+            self._record("car_opened", area=area.id, params={"device": device})
+            return
+        incident = self._new_incident()
+        s.cars[area.id] = s.now
+        s.car_incidents[area.id] = incident
+        night = s.mode is Mode.NIGHT
+        self._tell("car_opened", Level.URGENT, area.id, incident, urgent=True, speak=night)
+        self._do(LightFlash(area.id))
+        self._do(Snapshot(area.id, incident))
+        self._record("car_opened", Level.URGENT, area.id, incident, {"device": device})
+
+    def _car_over(self, area: str) -> None:
+        """Nothing more happened. The notification stays, for the morning."""
+        del self._s.cars[area]
+        self._s.car_incidents.pop(area, None)
+        self._do(LightRestore(area))
+
+    def _car_home(self, event: CarHome) -> None:
+        s = self._s
+        away = event.home is False
+        if event.area in self._areas and away != (event.area in s.car_away):
+            s.changed[event.area] = s.now
+            if away:
+                s.car_away.append(event.area)
+            else:
+                s.car_away.remove(event.area)
+
+    def _way_in_opened(self, area: Area, device: str) -> None:
+        s = self._s
+        if s.inner is not None and s.inner.level in SERIOUS:
+            self._add_area(area.id)
+            self._record("opened", s.inner.level, area.id, s.inner.incident, {"device": device})
+            return
+        if self._from_indoors():
+            self._record("went_out", area=area.id, params={"device": device})
+            self._hold(car=True)
+            return
+        inner = self._need_inner(area.id, device)
+        inner.door = True
+        inner.arrived = False
+        inner.seen = [d for a in self._inside_areas() for d in s.seen.get(a.id, {})]
+        self._start_entry(inner)
+
+    def _start_entry(self, inner: Inner) -> None:
+        self._count_down(inner, Level.ENTRY, self._config.entry_seconds)
+        self._tell(
+            "entry",
+            Level.ENTRY,
+            inner.area,
+            inner.incident,
+            speak=True,
+            buttons=(Press.ITS_ME,),
+            seconds=inner.seconds,
+        )
+        self._do(Snapshot(inner.area, inner.incident))
+        self._record("entry", Level.ENTRY, inner.area, inner.incident, {"device": inner.device})
+        self._do(Step("entry", inner.area))
+        inner.stepped = True
+
+    # ---------- Inside ----------
+
+    def _seen_inside(self, area: Area, event: Seen) -> None:
+        s = self._s
+        s.moved_anywhere = s.now
+        if not self._watched(area):
+            if event.on:
+                self._record("moving_inside", area=area.id, params={"device": event.device})
+            return
+        s.moved = s.now
+        if not event.on:
+            if event.device in s.signs:
+                s.signs[event.device].at = s.now  # It was seen until now.
+            return
+        inner = s.inner
+        if inner is not None and inner.trap:
+            self._break_in(area.id, event.device)
+            return
+        if inner is not None and inner.level in SERIOUS:
+            if event.device not in inner.seen:
+                inner.seen.append(event.device)
+            self._add_area(area.id)
+        elif s.inside == "watching" and not (self._just_arrived() and s.arrival_asked):
+            self._sign(area.id, event)
+            return
+        level = inner.level if inner else Level.QUIET
+        incident = inner.incident if inner else None
+        self._record("moving_inside", level, area.id, incident, {"device": event.device})
+
+    def _sign(self, area: str, event: Seen) -> None:
+        """Movement inside with nothing to explain it."""
+        s = self._s
+        sure = event.person or not self._config.movers
+        confirmed = self._config.signs == 1 and sure
+        for device, sign in s.signs.items():
+            recent = s.now - sign.at <= self._config.pair_seconds
+            if device != event.device and recent and (sure or sign.person):
+                confirmed = True
+        s.signs[event.device] = Sign(s.now, event.person)
+        inner = self._need_inner(area, event.device)
+        self._add_area(area)
+        params = {"device": event.device}
+        if confirmed:
+            self._confirmed(inner)
+            return
+        inner.level = Level.URGENT
+        inner.ends = s.now + ONE_SIGN_SECONDS
+        if s.one_sign_at is not None and s.now - s.one_sign_at < ONE_SIGN_SECONDS:
+            self._record("moving_inside", Level.URGENT, area, inner.incident, params)
+            return
+        s.one_sign_at = s.now
+        night = s.mode is Mode.NIGHT
+        self._tell("one_sign", Level.URGENT, area, inner.incident, urgent=True, speak=night)
+        self._do(Snapshot(area, inner.incident))
+        self._record("one_sign", Level.URGENT, area, inner.incident, params)
+
+    def _confirmed(self, inner: Inner) -> None:
+        if self._just_arrived():
+            self._ask_arrival(inner)
+            return
+        self._count_down(inner, Level.WARNING, self._config.warning_seconds)
+        self._tell(
+            "warning",
+            Level.WARNING,
+            inner.area,
+            inner.incident,
+            urgent=True,
+            speak=True,
+            buttons=(Press.ITS_ME,),
+            seconds=inner.seconds,
+        )
+        self._record("warning", Level.WARNING, inner.area, inner.incident)
+
+    def _just_arrived(self) -> bool:
+        s = self._s
+        return s.arrived is not None and s.now - s.arrived <= self._config.hold_seconds
+
+    def _ask_arrival(self, inner: Inner) -> None:
+        inner.arrived = True
+        self._s.arrival_asked = True
+        self._start_entry(inner)
+
+    def _arrived(self) -> None:
+        s = self._s
+        s.arrived = s.now
+        s.arrival_asked = False
+        self._hold(car=True)
+        # A phone is often slow to say it's home. The warning may be about its owner.
+        if s.inner is not None and s.inner.level is Level.WARNING:
+            self._ask_arrival(s.inner)
+
+    def _upstairs(self, event: Upstairs) -> None:
+        s = self._s
+        if not self._usable(event.device) or event.on == (event.device in s.upstairs):
+            return
+        s.upstairs_moved = s.now
+        if not event.on:
+            s.upstairs.remove(event.device)
+            return
+        s.upstairs.append(event.device)
+        s.gone_up = True
+        if s.mode is Mode.NIGHT and s.inside == "watching":
+            self._let_off()
+
+    def _let_off(self) -> None:
+        s = self._s
+        s.inside = "let_off"
+        s.inside_since = s.now
+        s.signs = {}
+
+    def _watching_from(self) -> float | None:
+        """When inside goes from waiting or let off to watching, if nothing moves."""
+        s = self._s
+        if s.inside not in ("waiting", "let_off"):
+            return None
+        if s.mode is Mode.AWAY:
+            return s.inside_since + AWAY_WAIT
+        if any(s.seen.get(area.id) for area in self._inside_areas()):
+            return None
+        if s.inside == "waiting" and self._config.has_upstairs and not s.gone_up:
+            return None
+        return max(s.inside_since, s.moved or 0) + self._config.settle_seconds
+
+    def _start_watching(self) -> None:
+        self._s.inside = "watching"
+        self._s.signs = {}
+
+    # ---------- From a countdown to a break-in ----------
+
+    def _need_inner(self, area: str, device: str) -> Inner:
+        """The incident in progress, or a new one. It's now about this area."""
+        s = self._s
+        if s.inner is None:
+            s.inner = Inner(self._new_incident(), Level.URGENT, area, device, s.now)
+        s.inner.area = area
+        s.inner.device = device
+        s.inner.trap = False
+        self._add_area(area)
+        return s.inner
+
+    def _add_area(self, area: str) -> None:
+        if area not in self._s.inner.areas:
+            self._s.inner.areas.append(area)
+
+    def _counting(self) -> bool:
+        return self._s.inner is not None and self._s.inner.level in COUNTING
+
+    def _count_down(self, inner: Inner, level: Level, seconds: int) -> None:
+        inner.level = level
+        inner.seconds = seconds
+        inner.ends = self._s.now + seconds
+
+    def _stage_ends(self) -> None:
+        inner = self._s.inner
+        if inner.level is Level.WARNING:
+            self._break_in(inner.area, inner.device)
+        elif inner.level is not Level.ENTRY:
+            self._end_inner()
+        elif not inner.arrived and (inner.seen or self._config.signs == 1):
+            self._break_in(inner.area, inner.device)
+        else:
+            inner.level = Level.URGENT
+            inner.ends = self._s.now + TRAP_SECONDS
+            inner.trap = not inner.arrived
+            self._tell("door_no_code", Level.URGENT, inner.area, inner.incident, urgent=True)
+            self._record("door_no_code", Level.URGENT, inner.area, inner.incident)
+
+    def _break_in(self, area: str, device: str) -> None:
+        s = self._s
+        inner = self._need_inner(area, device)
+        inner.level = Level.BREAK_IN
+        inner.started = s.now
+        inner.ends = None
+        until = s.now + self._config.siren_seconds
+        practice = self._practice()
+        if self._config.sounders and not practice and until > self._real:
+            s.sirens[BREAK_IN_SIRENS] = Siren(s.now, until)
+            self._do(SirenOn(None, until))
+        self._tell(
+            "break_in",
+            Level.BREAK_IN,
+            area,
+            inner.incident,
+            urgent=True,
+            backup=True,
+            speak=True,
+            buttons=(Press.STOP,),
+        )
+        inner.shots_left = SHOTS
+        self._shoot()
+        self._record("break_in", Level.BREAK_IN, area, inner.incident, {"device": device})
+        if self._config.sounders and practice:
+            self._record("would_sirens", Level.BREAK_IN, area, inner.incident, practice=True)
+        self._do(Step("break_in", area))
+        inner.stepped = True
+
+    def _shoot(self) -> None:
+        s = self._s
+        inner = s.inner
+        for area in inner.areas:
+            self._do(Snapshot(area, inner.incident))
+        shot = s.now
+        while True:  # Pictures missed by a late tick can't be taken now.
+            shot += SHOT_SECONDS
+            inner.shots_left -= 1
+            if inner.shots_left <= 0 or shot > self._real:
+                break
+        inner.shot = shot if inner.shots_left > 0 else None
+
+    def _practice(self) -> bool:
+        until = self._config.practice_until
+        return until is not None and self._s.now < until
+
+    def _end_inner(self, clear: bool = False) -> None:
+        """Over. The notification stays unless a person has dealt with it."""
+        s = self._s
+        inner = s.inner
+        s.inner = None
+        s.signs = {}
+        if clear:
+            self._clear(inner.incident)
+        if inner.stepped:
+            self._do(Step("over", inner.area))
+
+    def _sirens_end(self, areas: list[str], timed_out: bool = True) -> None:
+        s = self._s
+        for area in areas:
+            del s.sirens[area]
+        self._do(SirenOff())
+        # That stopped every siren. The others haven't had their time yet.
+        for area, siren in s.sirens.items():
+            if siren.until > self._real:
+                self._do(SirenOn(area or None, siren.until))
+        if timed_out and BREAK_IN_SIRENS in areas:
+            inner = s.inner
+            self._record(
+                "sirens_timed_out",
+                Level.BREAK_IN,
+                inner.area if inner else None,
+                inner.incident if inner else None,
+            )
+
+    # ---------- Buttons ----------
+
+    def _calls_off(self, event: Event) -> bool:
+        if isinstance(event, Pressed):
+            return event.press is Press.ITS_ME
+        return isinstance(event, SetMode) and event.mode is Mode.OFF and not event.automatic
+
+    def _pressed(self, event: Pressed) -> None:
+        s = self._s
+        level = s.inner.level if s.inner else None
+        match event.press:
+            case Press.FINE:
+                self._record("fine", params={"by": event.by}, incident=s.outside)
+                for area in list(s.tracks):
+                    self._end_track(area)
+                self._hold(car=False)
+            case Press.GOING_OUT:
+                self._record("going_out", params={"by": event.by})
+                self._hold(car=True)
+            case Press.ITS_ME:
+                self._its_me(event.by)
+            case Press.STOP:
+                self._stop(event.by)
+            case Press.ALL_OK if level in (Level.BREAK_IN, Level.CHECKING):
+                self._set_mode(Mode.OFF, event.by)
+            case Press.SOUND_AGAIN if level in (Level.BREAK_IN, Level.CHECKING):
+                self._sound_again(event.by)
+            case Press.HAND_SIREN:
+                self._hand_siren(event)
+            case Press.STOP_HAND_SIREN:
+                hand = [area for area in s.sirens if area and event.area in (None, area)]
+                if hand:
+                    self._sirens_end(hand, timed_out=False)
+
+    def _its_me(self, by: str) -> None:
+        s = self._s
+        inner = s.inner
+        if inner is None or inner.level is Level.CHECKING:
+            return
+        if inner.level is Level.BREAK_IN:  # The code was right, but a moment too late.
+            self._stop(by)
+        elif inner.door or inner.arrived or s.mode is Mode.AWAY:
+            self._record("welcome", inner.level, inner.area, inner.incident, {"by": by})
+            self._set_mode(Mode.OFF, by)
+        else:
+            self._record("its_me", inner.level, inner.area, inner.incident, {"by": by})
+            self._end_inner(clear=True)
+            self._let_off()
+
+    def _stop(self, by: str) -> None:
+        s = self._s
+        inner = s.inner
+        self._do(SirenOff())
+        s.sirens = {}
+        if inner is not None and inner.level is Level.BREAK_IN:
+            inner.level = Level.CHECKING
+            inner.ends = s.now + CHECKING_SECONDS
+            inner.shot = None
+            self._record("stopped", Level.CHECKING, inner.area, inner.incident, {"by": by})
+
+    def _sound_again(self, by: str) -> None:
+        s = self._s
+        inner = s.inner
+        if not self._config.sounders:
+            return
+        inner.level = Level.BREAK_IN
+        inner.ends = None
+        s.last_seen = s.now
+        until = s.now + self._config.siren_seconds
+        s.sirens[BREAK_IN_SIRENS] = Siren(s.now, until)
+        self._do(SirenOn(None, until))
+        self._record("sound_again", Level.BREAK_IN, inner.area, inner.incident, {"by": by})
+
+    def _hand_siren(self, event: Pressed) -> None:
+        s = self._s
+        area = self._areas.get(event.area)
+        if area is None or not area.hand_siren:
+            return
+        until = s.now + HAND_SIREN_SECONDS
+        s.sirens[area.id] = Siren(s.now, until)
+        self._do(SirenOn(area.id, until))
+        self._record("hand_siren", area=area.id, params={"by": event.by})
+
+    # ---------- Devices, restarts and new settings ----------
+
+    def _usable(self, device: str) -> bool:
+        return device not in self._s.failed or device in self._s.failed_before
+
+    def _device(self, event: Device) -> None:
+        s = self._s
+        params = {"name": event.name, "device": event.device}
+        known = event.device in s.failed
+        if event.device in s.failed_before:
+            s.failed_before.remove(event.device)
+        if event.ok:
+            if known:
+                del s.failed[event.device]
+                self._record("fault_over", area=event.area, params=params)
+            return
+        s.failed[event.device] = event.area
+        self._forget(event.device)
+        if not known:
+            self._record("fault", area=event.area, params=params)
+            self._tell("fault", Level.QUIET, event.area, **params)
+
+    def _forget(self, device: str) -> None:
+        """What it last said no longer counts."""
+        s = self._s
+        for area, devices in s.seen.items():
+            if device in devices:
+                self._drop_seen(area, [device], s.now)
+        for doors in s.open.values():
+            if device in doors:
+                doors.remove(device)
+        if device in s.upstairs:
+            s.upstairs.remove(device)
+        s.signs.pop(device, None)
+        if s.inner is not None and device in s.inner.seen:
+            s.inner.seen.remove(device)
+
+    def _drop_seen(self, area: str, devices: list[str], now: float) -> None:
+        s = self._s
+        track = s.tracks.get(area)
+        if track is not None:
+            track.count = self._count(area, now)
+            track.at = now
+        for device in devices:
+            del s.seen[area][device]
+        if track is not None:
+            self._gone_quiet(area, track)
+
+    def _forget_seen(self, now: float) -> None:
+        """Nothing is known to be seen any more, until a device says so again."""
+        s = self._s
+        for area, devices in s.seen.items():
+            if devices:
+                self._drop_seen(area, list(devices), now)
+        s.upstairs = []
+
+    def _restart(self, now: float) -> None:
+        s = self._s
+        self._started = True
+        inner = s.inner
+        counting = self._counting()
+        # Its time may have run out as everything stopped, before that was saved.
+        maybe = counting and inner.ends <= now
+        if s.sirens or maybe or self._unreadable:
+            self._do(SirenOff())
+            self._record("restarted", self._level())
+            s.sirens = {}
+        self._forget_seen(s.now)  # As it was when everything stopped.
+        s.now = now
+        s.failed_before = list(s.failed)
+        s.recheck = [device for doors in s.open.values() for device in doors]
+        s.inside_since = now
+        s.leaving_until = None
+        if s.mode is Mode.AWAY and s.inside != "off":
+            s.inside = "waiting"
+        if inner is not None:
+            inner.shot = None
+        if counting:
+            inner.level = Level.URGENT
+            inner.ends = now + ONE_SIGN_SECONDS
+            self._tell("restarted_during", Level.URGENT, inner.area, inner.incident, urgent=True)
+            self._record("restarted_during", Level.URGENT, inner.area, inner.incident)
+        self._fit()
+
+    def _use(self, config: Config) -> None:
+        self._config = config
+        self._areas = {area.id: area for area in config.areas}
+
+    def _fit(self) -> None:
+        """Let go of areas that are no longer there or no longer watched."""
+        s = self._s
+        for area in list(s.tracks):
+            known = self._areas.get(area)
+            if known is None or known.kind is Kind.INSIDE or not self._watched(known):
+                self._end_track(area)
+        for area in list(s.cars):
+            if area not in self._areas:
+                self._car_over(area)
+        gone = [a for a in s.sirens if a and not (a in self._areas and self._areas[a].hand_siren)]
+        if gone:
+            self._sirens_end(gone, timed_out=False)
+        s.seen = {area: devices for area, devices in s.seen.items() if area in self._areas}
+        s.open = {area: doors for area, doors in s.open.items() if area in self._areas}
+        s.changed = {area: when for area, when in s.changed.items() if area in self._areas}
+        s.car_away = [area for area in s.car_away if area in self._areas]
+        s.failed = {d: area for d, area in s.failed.items() if area is None or area in self._areas}
+        if s.mode is Mode.OFF or not self._inside_areas():
+            s.inside = "off"
+        elif s.inside == "off":
+            s.inside = "waiting"
+            s.inside_since = s.now
+
+    # ---------- Small helpers ----------
+
+    def _watched(self, area: Area) -> bool:
+        return self._s.mode is not Mode.OFF and self._s.mode in area.modes
+
+    def _inside_areas(self) -> list[Area]:
+        return [a for a in self._config.areas if a.kind is Kind.INSIDE and self._watched(a)]
+
+    def _level(self) -> Level:
+        s = self._s
+        levels = [Level.QUIET, *(self._track_level(track) for track in s.tracks.values())]
+        if s.cars:
+            levels.append(Level.URGENT)
+        if s.inner is not None:
+            levels.append(s.inner.level)
+        return max(levels, key=LEVELS.index)
+
+    def _new_incident(self) -> str:
+        self._s.number += 1
+        return f"{int(self._s.now)}-{self._s.number}"
+
+    def _do(self, action: Action) -> None:
+        self._out.append(action)
+
+    def _clear(self, incident: str) -> None:
+        self._do(Clear(incident))
+        if incident in self._s.showing:
+            self._s.showing.remove(incident)
+
+    def _only_record(self, key: str, area: str, device: str) -> None:
+        incident = self._new_incident()
+        self._do(Snapshot(area, incident))
+        self._record(key, area=area, incident=incident, params={"device": device})
+
+    def _record(
+        self,
+        key: str,
+        level: Level = Level.QUIET,
+        area: str | None = None,
+        incident: str | None = None,
+        params: dict[str, Any] | None = None,
+        practice: bool = False,
+    ) -> None:
+        self._do(Record(key, level, area, incident, params or {}, practice))
+        if incident is not None:
+            log = self._s.log.setdefault(incident, [])
+            log.append({"at": self._s.now, "key": key, "area": area})
+            del log[:-30]
+
+    def _tell(
+        self,
+        key: str,
+        level: Level,
+        area: str | None,
+        incident: str | None = None,
+        *,
+        urgent: bool = False,
+        speak: bool = False,
+        backup: bool = False,
+        buttons: tuple[Press, ...] = (),
+        **params: Any,
+    ) -> None:
+        s = self._s
+        self._do(
+            Tell(
+                key,
+                level,
+                s.mode,
+                incident,
+                area,
+                params,
+                urgent=urgent,
+                speak=speak,
+                backup=backup,
+                buttons=buttons,
+            )
+        )
+        if incident is not None and incident not in s.showing:
+            s.showing = [*s.showing[-19:], incident]
+
+    def _view_incident(self, now: float) -> dict[str, Any] | None:
+        s = self._s
+        tracks = [area for area in s.tracks if area in self._areas]
+        count = first = second = None
+        if s.inner is not None:
+            incident, started = s.inner.incident, s.inner.started
+            area, device = s.inner.area, s.inner.device
+        elif s.cars:
+            area = max(s.cars, key=s.cars.get)
+            incident, started = s.car_incidents[area], s.cars[area]
+            device = next(iter(s.open.get(area, [])), None)
+        elif tracks:
+            area = max(tracks, key=lambda a: (s.tracks[a].fired, self._count(a, now)))
+            incident, started = s.outside, s.tracks[area].started
+            device = next(iter(s.seen.get(area, {})), None)
+            count = self._count(area, now)
+            first, second = self._areas[area].first, self._areas[area].second
+        else:
+            return None
+        return {
+            "id": incident,
+            "area": area,
+            "device": device,
+            "started": started,
+            "count": count,
+            "first": first,
+            "second": second,
+            "times": list(s.log.get(incident, [])),
+        }
+
+    def _view_area(self, area: Area) -> dict[str, Any]:
+        s = self._s
+        if area.id in s.car_away:
+            state = "away"
+        elif s.open.get(area.id):
+            state = "open"
+        elif s.seen.get(area.id):
+            state = "moving" if area.kind is Kind.INSIDE else "seen"
+        elif area.id in s.failed.values():
+            state = "fault"
+        else:
+            state = "quiet"
+        return {
+            "id": area.id,
+            "name": area.name,
+            "kind": str(area.kind),
+            "watched": self._watched(area),
+            "state": state,
+            "at": s.changed.get(area.id),
+            "hand_siren": area.hand_siren,
+        }
