@@ -320,7 +320,7 @@ async def test_an_entity_outside_the_registry(home, begin):
 # ----- Restarts -----
 
 
-async def test_the_first_minute_after_a_start_is_ignored(hass, home, begin):
+async def test_a_door_in_the_first_minute_after_a_start_is_ignored(hass, home, begin):
     hass.set_state(CoreState.starting)
     drive = home.add(DRIVE, "unavailable")
     door = home.add(DOOR, "unavailable")
@@ -339,11 +339,37 @@ async def test_the_first_minute_after_a_start_is_ignored(hass, home, begin):
     home.say(DRIVE, "on")
     assert watching.new() == []
     await home.wait(30)
-    # Only good news. Neither the drive nor the door counts as having changed.
-    assert {type(event) for event in watching.new()} == {Device}
+    # Somebody came to the drive and is still there. The door doesn't count as having opened.
+    events = watching.new()
+    assert {type(event) for event in events} == {Device, Seen}
+    assert [each for each in events if isinstance(each, Seen)] == [
+        Seen("drive", drive["id"], True, False)
+    ]
     home.say(DOOR, "off")
     home.say(DOOR, "on")
     assert watching.new()[-1] == Opened("back", door["id"], True)
+
+
+@pytest.mark.parametrize("what", ["inside", "on already", "gone again", "stopped answering"])
+async def test_what_never_counts_after_a_start(hass, home, begin, what):
+    hass.set_state(CoreState.starting)
+    sensor = home.add(DRIVE, "on" if what == "on already" else "off")
+    kind = "inside" if what == "inside" else "front"
+    watching = begin(areas=[area(kind, "Drive", people=[sensor])])
+    await restart(home)
+    await home.wait(20)
+    if what != "on already":
+        home.say(DRIVE, "on")
+    await home.wait(20)
+    if what == "gone again":
+        home.say(DRIVE, "off")
+    if what == "stopped answering":
+        home.say(DRIVE, "unavailable")
+    await home.wait(40)
+    assert not [each for each in watching.new() if isinstance(each, Seen)]
+    home.say(DRIVE, "off")
+    home.say(DRIVE, "on")  # The next time does.
+    assert (watching.new()[-1].on, watching.watch.sees("drive")) == (True, True)
 
 
 async def test_a_door_open_over_a_restart_is_offered_when_turning_on(home, begin):

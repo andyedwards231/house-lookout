@@ -174,7 +174,7 @@ The code is **not** in here. `code.py` keeps salt and scrypt hash in its own pri
 
 **Presence.** One person: home if any usable ref says `home`. Out only if every ref is usable and says something else. Otherwise unknown. Usable means not unavailable or unknown, and for a GPS tracker saying *away*, seen within 2 hours. An old "home" still means home. Everyone out needs every person out for 5 minutes. No people means nobody can be out. Arrived is a change to home after at least 5 minutes out, never from a restart or a dropout.
 
-**Watching states.** Ignore a change from or to `unavailable`, `unknown` or missing, and anything in the first 60 s after Home Assistant starts. A device counts as failed after 3 minutes unavailable (10 after start). A sensor that is `on` when it comes back counts only after its next `off`.
+**Watching states.** Ignore a change from or to `unavailable`, `unknown` or missing, and anything in the first 60 s after Home Assistant starts. A sensor outside that came on during that time, having been off, counts at the end of it if it's still on. A door or an inside sensor doesn't, because that could mean sirens. A device counts as failed after 3 minutes unavailable (10 after start). A sensor that is `on` when it comes back counts only after its next `off`.
 
 ## 4. What pages receive
 

@@ -56,6 +56,8 @@ class _Sensor:
     door: str = ""  # What Opened calls it.
     on: bool = False  # As far as the rules have been told.
     unseen: bool = False  # On since a time nobody saw. Counts only after its next off.
+    outside: bool = True  # Sees people outside, and does nothing else.
+    late: bool = False  # Came on just after a restart, having been off.
     lost: bool = False  # Silent too long to go on counting what it last saw.
     silent_since: float | None = None
 
@@ -89,6 +91,8 @@ class Watch:
             if sensor is None:
                 sensor = _Sensor(key, device_key(hass, ref), area_id)
                 self._sensors[key] = sensor
+            if use not in _SEES or area is None or area["kind"] == "inside":
+                sensor.outside = False
             if use == "opens":
                 sensor.opens.append(area_id)
             elif use in _SEES:
@@ -213,8 +217,10 @@ class Watch:
             sensor.unseen |= silent and not sensor.on
             return
         if on and not sensor.on:
-            if silent or self._startup.settling(now):
+            if silent:
                 sensor.unseen = True
+            elif self._startup.settling(now) and not sensor.unseen:
+                sensor.unseen = sensor.late = True
             if sensor.unseen:
                 return
         if not on:
@@ -222,7 +228,7 @@ class Watch:
                 # The rules may remember it as open, and would miss the next time it opens.
                 for area in sensor.opens:
                     self._tell(Opened(area, sensor.door, False))
-            sensor.unseen = sensor.lost = False
+            sensor.unseen = sensor.late = sensor.lost = False
         if on != sensor.on:
             sensor.on = on
             for area in sensor.opens:
@@ -270,6 +276,11 @@ class Watch:
                 if not sensor.on and not sensor.unseen and sensor.silent_since is None:
                     for area in sensor.opens:
                         self._tell(Opened(area, sensor.door, False))
+                # Someone may have come during that time, and stayed. Outside that never means
+                # sirens. Inside it could, so there and for doors it waits for the next time.
+                if sensor.late and sensor.outside and sensor.silent_since is None:
+                    sensor.on, sensor.unseen, sensor.late = True, False, False
+                    self._see(sensor)
         self._check_faults(now)
 
     @callback
