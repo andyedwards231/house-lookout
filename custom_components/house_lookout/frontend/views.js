@@ -1,0 +1,255 @@
+// House Lookout: the pages, as markup. Everything that comes from an entity goes through esc().
+import {
+  DASH, arrange, carView, clock, controlView, degrees, esc, faceLines, forecast, groupPeople, hourMarks, lightsOn, longDate, money, nextRate,
+  num, offline, packRows, pence, percent, personNote, pounds, priceBars, priceNote, priceSlots, rateNow, readPerson, roomView,
+  stateOf, statusItems, volume, waterStatus, waterWeek, watts, weatherLine,
+} from "./logic.js";
+
+const PATHS = {
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>', edit: '<path d="M4 20h4L19 9l-4-4L4 16v4ZM13 7l4 4"/>', plus: '<path d="M12 5v14M5 12h14"/>',
+  up: '<path d="m6 15 6-6 6 6"/>', down: '<path d="m6 9 6 6 6-6"/>', close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  home: '<path d="m3 11 9-8 9 8M5 10v10h5v-6h4v6h5V10"/>', rooms: '<path d="M4 20V4h10v16M14 8h6v12M2 20h20M10 12v.01"/>',
+  energy: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>', map: '<path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.4"/>',
+};
+export const icon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${PATHS[name]}</svg>`;
+export const TABS = [["home", "Home"], ["rooms", "Rooms"], ["energy", "Energy and water"], ["map", "Family map"]];
+
+/* ---------- Top of every page ---------- */
+
+function top({ hass, layout, ui, now, zone, admin }) {
+  return `<header class="top">
+    ${ui.menu ? `<button class="round menu" data-do="sidebar" aria-label="Open the sidebar">${icon("menu")}</button>` : ""}
+    <div class="clock" role="timer" aria-label="Time">${clock(now, zone)}</div>
+    <div class="today"><div class="date">${longDate(now, zone)}</div>${layout.slots.weather ? `<div class="q">${esc(weatherLine(stateOf(hass, layout.slots.weather)))}</div>` : ""}</div>
+    <nav class="seg" aria-label="Pages">${TABS.map(([key, name]) => `<button data-do="tab" data-value="${key}" aria-pressed="${key === ui.tab}">${icon(key)}<span>${name}</span></button>`).join("")}</nav>
+    ${admin ? `<button class="round" data-do="edit" aria-label="Edit the house pages${ui.problems ? `, ${ui.problems} to fix` : ""}">${icon("edit")}${ui.problems ? '<i class="badge"></i>' : ""}</button>` : ""}
+  </header>`;
+}
+
+/* ---------- Household ---------- */
+
+function avatar(person, ui) {
+  const around = 2 * Math.PI * 30;
+  const { battery } = person;
+  const picture = person.pictures.find((url) => !ui.badPictures.has(url));
+  const label = `${person.name}${battery === null ? "" : `, phone ${battery}%${person.charging ? ", charging" : ""}`}`;
+  return `<span class="av" role="img" aria-label="${esc(label)}"><b>${esc(person.initial)}</b>${picture ? `<img src="${esc(picture)}" alt="" referrerpolicy="no-referrer" decoding="async">` : ""}
+    <svg viewBox="0 0 64 64" aria-hidden="true">${battery === null ? "" : `<circle cx="32" cy="32" r="30" stroke="var(--line)"/><circle cx="32" cy="32" r="30" stroke="${battery <= 20 ? "var(--heat)" : "var(--teal)"}" stroke-dasharray="${((around * battery) / 100).toFixed(1)} ${around.toFixed(1)}" stroke-linecap="round"/>`}</svg>
+    ${person.charging ? '<u><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7 0 2 7h3l-1 5 6-7H6.500Z"/></svg></u>' : ""}</span>`;
+}
+
+function group({ title, kind, people }, { ui, now, zone }) {
+  const size = Math.min(4, people.length);
+  return `<section class="place ${kind}" style="flex:${size} 1 0" data-size="${size}"><h3 title="${esc(title)}">${esc(title)}</h3>
+    <div class="folk" style="--across:${people.length > 4 ? 5 : size}">${people.map((person) => `<div class="face">${avatar(person, ui)}<b>${esc(person.name)}</b><small>${esc(personNote(person, now, zone)) || "&nbsp;"}</small>${kind === "stale" && person.place ? `<small>${esc(person.place)}</small>` : ""}</div>`).join("")}</div></section>`;
+}
+
+export const everyone = ({ hass, layout, now }) => layout.people.map((person) => readPerson(hass, person, layout.places, now));
+
+export function household(context) {
+  const rows = packRows(groupPeople(everyone(context)));
+  const lines = faceLines(rows);
+  return `<section class="card household" data-lines="${Math.min(4, Math.max(2, lines))}" data-long="${rows.some(({ groups }) => groups.some((g) => g.people.length === 1 && g.title.length > (groups.length > 2 ? 9 : 20)))}"><div class="row"><h2>Household</h2>${rows.length ? '<span class="q sm">Time they arrived</span>' : ""}</div>
+    <div class="places">${rows.map((row) => `<div class="line" data-groups="${row.groups.length}" style="flex:${Math.max(...row.groups.map((g) => Math.ceil(g.people.length / 5)))} 1 0">${row.groups.map((g) => group(g, context)).join("")}</div>`).join("") || '<p class="q">Nobody has been added yet.</p>'}</div></section>`;
+}
+
+/* ---------- Charts ---------- */
+
+function hours(marks) {
+  return `<div class="hours q">${marks.map(({ at, label }) => `<span class="${at < 0.05 ? "start" : at > 0.93 ? "end" : ""}" style="left:${(at * 100).toFixed(2)}%">${label}</span>`).join("")}</div>`;
+}
+
+function priceChart({ now, zone }, slots) {
+  const chart = priceBars(slots, now);
+  if (!chart) return '<div class="none q">No prices yet</div>';
+  const waiting = (chart.end - chart.until) / (chart.end - chart.start);
+  return `<div class="bars" role="img" aria-label="Electricity price for the next 24 hours, from ${pence(Math.min(...slots.map((s) => s.price)))} to ${pence(Math.max(...slots.map((s) => s.price)))}">
+    ${chart.bars.map((bar) => `<i class="${bar.tone}" style="left:${bar.left.toFixed(3)}%;width:${bar.width.toFixed(3)}%;top:${bar.top.toFixed(2)}%;height:${bar.height.toFixed(2)}%"></i>`).join("")}
+    ${waiting > 0.2 ? `<span class="later q" style="width:${(waiting * 100).toFixed(1)}%">Later prices aren’t out yet</span>` : ""}</div>${hours(hourMarks(chart.start, chart.end, zone))}`;
+}
+
+function heatChart(data, zone, height) {
+  if (!data) return '<div class="none q">No forecast right now</div>';
+  const y = (value) => ((data.high - value) / (data.high - data.low)) * 100;
+  const x = (time) => ((time - data.start) / (data.end - data.start)) * 1000;
+  const line = (key) => data.points.filter((p) => p[key] !== null).map((p, i) => `${i ? "L" : "M"}${x(p.time).toFixed(1)} ${y(p[key]).toFixed(2)}`).join("");
+  const last = data.points.at(-1);
+  const px = (value) => (y(value) / 100) * height;
+  const labels = [`<span class="lab hall" style="left:0;top:${Math.max(-6, px(data.points[0].hall) - 24).toFixed(0)}px">Hall</span>`];
+  let target = null;
+  if (last.target !== null) {
+    target = px(last.target) + 4;
+    labels.push(`<span class="lab" style="right:0;top:${target.toFixed(0)}px">Target ${degrees(last.target)}</span>`);
+  }
+  if (last.outside !== null) {
+    let place = px(last.outside) - 24;
+    if (target !== null && Math.abs(place - target) < 18) place = px(last.outside) + 4;
+    if (target !== null && Math.abs(place - target) < 18) place = target + 18;
+    labels.push(`<span class="lab" style="right:0;top:${place.toFixed(0)}px">Outside</span>`);
+  }
+  return `<div class="plot" style="height:${height}px"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Temperature forecast for the hall, its target and outside">
+    <path d="${line("target")}" class="target"/><path d="${line("outside")}" class="outside"/><path d="${line("hall")}" class="hall"/></svg>${labels.join("")}</div>${hours(hourMarks(data.start, data.end, zone))}`;
+}
+
+function heating({ hass, layout, now, zone }, height) {
+  const data = forecast(stateOf(hass, layout.slots.forecast), now, zone);
+  const climate = stateOf(hass, layout.slots.climate);
+  const hall = (offline(climate) ? null : num(climate.attributes.current_temperature)) ?? data?.points[0].hall ?? null;
+  const note = data ? [`<s>Hall ${degrees(hall)} now</s>`, data.overnight === null ? "" : `about ${degrees(data.overnight)} overnight`].filter(Boolean).join("<s>, </s>") : "";
+  return { note, chart: heatChart(data, zone, height) };
+}
+
+/* ---------- Home ---------- */
+
+function status({ hass, layout, now }, slots) {
+  const items = statusItems(hass, layout.slots, slots, now);
+  return `<div class="stats" style="--count:${items.length}">${items.map((item) => `<div class="stat ${item.hot ? "hot" : ""}"><small>${item.label}</small><b title="${esc(item.value)}">${esc(item.value)}</b></div>`).join("")}</div>`;
+}
+
+function rooms({ hass, layout }) {
+  const count = layout.rooms.length;
+  return `<div class="tiles" data-many="${count > 9}" style="--across:${count > 9 ? 4 : count > 4 ? 3 : 2}">${layout.rooms.map((each) => {
+    const room = roomView(hass, each);
+    return `<button class="rt ${room.lit ? "lit" : ""}" data-do="room" data-value="${esc(room.id)}"><span class="n">${esc(room.name)}</span><span class="t">${degrees(room.temperature)}</span><span class="s ${room.lit ? "on" : ""}">${esc(room.say)}</span></button>`;
+  }).join("") || '<p class="q">No rooms have been added yet.</p>'}</div>`;
+}
+
+const cost = (hass, id) => { const state = stateOf(hass, id); return offline(state) ? null : num(state.state); };
+
+function energy(context, slots) {
+  const { hass, layout, now } = context;
+  return `<section class="card energy"><h2>Energy today</h2><div class="kv"><div><b>${money(cost(hass, layout.slots.cost_electricity))}</b>Electricity</div><div><b>${money(cost(hass, layout.slots.cost_gas))}</b>Gas</div><div><b>${pence(rateNow(stateOf(hass, layout.slots.rate), slots, now))}</b>Rate now</div></div>${priceChart(context, slots)}</section>`;
+}
+
+function weekBars(week, unit) {
+  const most = Math.max(...week.days.map((day) => day.value ?? 0), 0.001);
+  return `<div class="wk">${week.days.map((day) => `<div class="${day.today ? "now" : ""}" title="${day.label}${day.future ? "" : `: ${volume(day.value, esc(unit))}`}"><span class="col">${day.value === null ? (day.future ? "" : `<em>${DASH}</em>`) : `<i style="height:${((day.value / most) * 100).toFixed(1)}%"></i>`}</span><span>${day.label[0]}<s>${day.label.slice(1)}</s></span></div>`).join("")}</div>`;
+}
+
+function camera({ hass, layout, ui }, reading) {
+  const state = stateOf(hass, layout.slots.water_camera);
+  const words = offline(state) ? "Camera offline" : ui.camera?.failed ? "No picture" : "Loading";
+  return `<div class="camera">${ui.camera?.url && !offline(state) ? `<img src="${esc(ui.camera.url)}" alt="Water meter">` : `<span>${words}</span>`}${reading ? `<b>${reading}</b>` : ""}</div>`;
+}
+
+const waterOf = ({ hass, layout, ui, now, zone }) => {
+  const state = waterStatus(hass, layout.slots, now, zone);
+  return { state, week: waterWeek(ui.water, state.value, now, zone) };
+};
+
+function water(context) {
+  const { layout } = context;
+  const { state, week } = waterOf(context);
+  return `<section class="card water"><div class="row"><h2>Water</h2><span class="sm ${state.warn ? "bad" : "q"}">${esc(state.short)}</span></div>
+    <div class="kv"><div><b>${volume(week.today, esc(state.unit))}</b>Today</div><div><b>${volume(week.week, esc(state.unit))}</b>This week</div></div>
+    <div class="pair ${layout.slots.water_camera ? "" : "single"}">${weekBars(week, state.unit)}${layout.slots.water_camera ? camera(context, state.value === null ? "" : state.value.toFixed(2)) : ""}</div></section>`;
+}
+
+function cars({ hass, layout }) {
+  return `<section class="card cars"><h2>Cars</h2>${layout.cars.map((each) => {
+    const car = carView(hass, each);
+    return `<div class="car"><strong>${esc(car.name)}</strong><div class="bat"><i class="${car.battery !== null && car.battery <= 20 ? "low" : ""}" style="width:${Math.max(0, Math.min(100, car.battery ?? 0))}%"></i></div>${car.offline ? '<span class="q">Offline</span>' : `<strong>${percent(car.battery)}</strong>${car.range === null ? "" : `<span class="q">${car.range}</span>`}`}</div>`;
+  }).join("") || '<p class="q">No cars have been added yet.</p>'}</section>`;
+}
+
+function home(context) {
+  const { layout } = context;
+  const slots = pricesFor(context);
+  const cards = {
+    household: () => household(context), rooms: () => rooms(context), energy: () => energy(context, slots), water: () => water(context), cars: () => cars(context),
+    forecast: () => { const { note, chart } = heating(context, 128); return `<section class="card forecast"><div class="row"><h2>Heating forecast</h2><span class="q sm">${note}</span></div>${chart}</section>`; },
+  };
+  const { status: place, left, middle, right } = arrange(layout.sections);
+  const column = (name, keys) => (keys.length ? `<div class="column ${name}">${keys.map((key) => cards[key]()).join("")}</div>` : "");
+  const columns = [["side", left], ["middle", middle], ["side", right]].filter(([, keys]) => keys.length);
+  const strip = place ? status(context, slots) : "";
+  return `${place === "top" ? strip : ""}<div class="columns" style="--columns:${columns.map(([name]) => (name === "side" && middle.length ? "var(--side)" : "minmax(0,1fr)")).join(" ")}">${column("side", left)}${column("middle", middle)}${column("side", right)}</div>${place === "bottom" ? strip : ""}
+    ${place || columns.length ? "" : '<div class="card fill"><p class="q">Every section is hidden. An administrator can show them again with Edit.</p></div>'}`;
+}
+
+export const pricesFor = ({ hass, layout, now }) => priceSlots([stateOf(hass, layout.slots.rates_today), stateOf(hass, layout.slots.rates_tomorrow)], now);
+
+/* ---------- Rooms ---------- */
+
+export const controlKey = (room, control) => `${room.id}/${control.id}`;
+
+function control(each, room, { hass, ui, now, zone }) {
+  const view = controlView(hass, each, now, zone);
+  const key = controlKey(room, each);
+  const pending = ui.pending[key];
+  const id = `c-${esc(key.replace("/", "-"))}`;
+  const lit = view.light && view.on;
+  const stopped = !ui.connected;
+  const name = `<span class="what" id="${id}">${esc(view.name)}<small>${pending ? esc(pending.say) : esc(view.sub)}</small></span>`;
+  if (view.offline) return `<div class="c off">${name}</div>`;
+  if (view.kind === "target") {
+    const value = pending?.value ?? view.value;
+    const step = (by, sign, word, limit) => `<button data-do="step" data-value="${esc(key)}" data-by="${by}" aria-label="${word} ${esc(view.name)}" ${stopped || value === null || limit ? "disabled" : ""}>${sign}</button>`;
+    return `<div class="c ${pending ? "busy" : ""}">${name}<span class="pm">${step(-1, "−", "Lower", value <= view.min)}<b aria-live="polite">${esc(view.show(value))}</b>${step(1, "+", "Raise", value >= view.max)}</span></div>`;
+  }
+  if (view.kind === "slider") {
+    const value = pending?.value ?? view.level;
+    return `<div class="c ${lit ? "lit" : ""} ${pending && !pending.drag ? "busy" : ""}">${name}<input class="sl" type="range" min="0" max="100" step="1" value="${value}" style="--at:${value}%" data-slide="${esc(key)}" aria-labelledby="${id}" aria-valuetext="${value > 0 ? percent(value) : "Off"}" ${stopped ? "disabled" : ""}></div>`;
+  }
+  return `<button class="c ${view.on ? "on" : ""} ${lit ? "lit" : ""} ${pending ? "busy" : ""}" role="switch" aria-checked="${view.on}" data-do="toggle" data-value="${esc(key)}" ${stopped ? "disabled" : ""}>${name}<span class="sw"><i></i></span></button>`;
+}
+
+function roomsPage(context) {
+  const { hass, layout, ui } = context;
+  const room = layout.rooms.find((each) => each.id === ui.room) ?? layout.rooms[0];
+  if (!room) return '<div class="card fill"><p class="q">No rooms have been added yet.</p></div>';
+  const view = roomView(hass, room);
+  const lights = lightsOn(hass, layout.rooms).length;
+  const heated = layout.slots.climate && layout.slots.forecast && room.controls.some((each) => each.entity === layout.slots.climate);
+  return `<div class="split"><div class="side-list"><div class="list" role="group" aria-label="Rooms">${layout.rooms.map((each) => {
+    const item = roomView(hass, each);
+    return `<button class="${each === room ? "sel" : ""}" aria-pressed="${each === room}" data-do="room" data-value="${esc(each.id)}"><span>${esc(each.name)}</span><small>${item.hasSensor ? degrees(item.temperature) : ""}</small></button>`;
+  }).join("")}</div><button class="act dark" data-do="lights_off" ${lights && ui.connected && !ui.lightsBusy ? "" : "disabled"}>${ui.lightsBusy ? "Turning off…" : "All lights off"}</button></div>
+  <section class="card room"><div class="row end"><div><h2>${esc(room.name)}</h2><div class="huge">${degrees(view.temperature)}</div></div><span class="q air">${esc(view.air)}</span></div>
+    <div class="cg ${room.controls.length > 6 ? "tight" : ""}">${room.controls.map((each) => control(each, room, context)).join("") || '<p class="q">Nothing to switch in this room.</p>'}</div>
+    ${heated ? `<div class="next"><h2>Heating forecast, next 24 hours</h2>${heating(context, 84).chart}</div>` : ""}</section></div>`;
+}
+
+/* ---------- Energy and water ---------- */
+
+const GAUGES = [["Electricity", "cost_electricity", 4, 2.2, 3], ["Gas", "cost_gas", 2.5, 1, 2]];
+
+function gauge(name, value, most, amber, red) {
+  const tone = value === null || value < amber ? "" : value < red ? "amber" : "red";
+  return `<div class="gauge"><div class="row"><strong>${name}</strong><span class="big">${pounds(value)}</span></div><div class="ga" role="img" aria-label="${name}, ${pounds(value)} of a £${most.toFixed(2)} scale"><i class="${tone}" style="width:${Math.max(0, Math.min(100, ((value ?? 0) / most) * 100)).toFixed(1)}%"></i><u style="left:${(amber / most) * 100}%"></u><u style="left:${(red / most) * 100}%"></u></div><div class="row q ends"><span>£0</span><span>£${most.toFixed(2)}</span></div></div>`;
+}
+
+function energyPage(context) {
+  const { hass, layout, now, zone } = context;
+  const slots = pricesFor(context);
+  const next = nextRate(slots, now);
+  const demand = stateOf(hass, layout.slots.demand);
+  const { state, week } = waterOf(context);
+  return `<div class="energy-page"><section class="card"><div class="row end"><div class="kv wide"><div class="lead"><b>${pence(rateNow(stateOf(hass, layout.slots.rate), slots, now))}</b>Rate now</div><div><b>${pence(next?.price)}</b>${next ? `From ${clock(next.start, zone)}` : "Next rate"}</div><div><b>${offline(demand) ? DASH : watts(num(demand.state), demand.attributes.unit_of_measurement)}</b>Using now</div></div><span class="free">${esc(priceNote(slots, now, zone))}</span></div>${priceChart(context, slots)}</section>
+    <section class="card spread"><h2>Cost today</h2>${GAUGES.map(([name, key, ...limits]) => gauge(name, cost(hass, layout.slots[key]), ...limits)).join("")}</section>
+    <section class="card"><div class="row"><h2>Water, this week</h2><span class="sm ${state.warn ? "bad" : "q"}">${esc(state.long)}</span></div><div class="used"><div class="kv tall"><div class="lead"><b>${volume(week.today, esc(state.unit))}</b>Today</div><div><b>${volume(week.week, esc(state.unit))}</b>This week</div><div><b>${state.flow === null ? DASH : `${Number(state.flow.toFixed(3))} ${esc(state.flowUnit)}`}</b>Flow now</div></div>${weekBars(week, state.unit)}</div></section>
+    <section class="card"><div class="row"><h2>Water meter</h2><strong>${volume(state.value, esc(state.unit))}</strong></div>${layout.slots.water_camera ? camera(context, "") : '<div class="none q">No meter camera chosen</div>'}</section></div>`;
+}
+
+/* ---------- Family map ---------- */
+
+function mapPage(context) {
+  const { ui } = context;
+  // The list shows until the map is really there, so the page is never blank.
+  return `<div class="map-page"><div class="map ${ui.map === "ready" ? "" : "waiting"}" data-keep="map"></div>${ui.map === "ready" ? "" : `<div class="instead"><div class="row"><p class="q" role="status">${ui.map === "failed" ? "The map couldn’t be opened, so here is where everyone is." : ui.map === "empty" ? "Nobody is sharing a location, so there is nothing to put on the map." : "Opening the map…"}</p>${ui.map === "failed" ? '<button class="pill d" data-do="map_again">Try again</button>' : ""}</div>${household(context)}</div>`}</div>`;
+}
+
+/* ---------- The page ---------- */
+
+const PAGES = { home, rooms: roomsPage, energy: energyPage, map: mapPage };
+
+export function pageView(context) {
+  const { ui, layout } = context;
+  if (!layout) return `<div class="page"><div class="card fill" role="status">${ui.menu ? '<button class="pill" data-do="sidebar">Open the sidebar</button>' : ""}<p class="q">${esc(ui.waiting)}</p></div></div>`;
+  return `<div class="page" data-tab="${ui.tab}">${top(context)}<main class="body">${PAGES[ui.tab](context)}</main></div>`;
+}
+
+export function notices({ ui }) {
+  return `${ui.connected ? "" : '<div class="lost" role="status">Lost touch with Home Assistant. These are the last readings.</div>'}${ui.message ? `<div class="toast" role="alert"><span>${esc(ui.message)}</span><button data-do="dismiss" aria-label="Close this message">${icon("close")}</button></div>` : ""}`;
+}
+

@@ -1,0 +1,22 @@
+{
+  "domain": "house_lookout",
+  "name": "House Lookout",
+  "version": "1.0.0",
+  "after_dependencies": [
+    "history",
+    "map_tiles",
+    "recorder"
+  ],
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "panel_custom",
+    "websocket_api"
+  ],
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "requirements": [],
+  "single_config_entry": true
+}

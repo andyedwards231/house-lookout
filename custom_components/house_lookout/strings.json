@@ -1,0 +1,14 @@
+{
+  "title": "House Lookout",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add House Lookout",
+        "description": "This adds a Lookout page to the sidebar for everyone. Nothing is chosen for you. An administrator sets it up on that page."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "House Lookout has already been added."
+    }
+  }
+}

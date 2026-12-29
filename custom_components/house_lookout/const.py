@@ -1,0 +1,45 @@
+"""Names shared by the house pages."""
+
+DOMAIN = "house_lookout"
+
+SECTIONS = ("status", "household", "rooms", "forecast", "energy", "water", "cars")
+# Follow Home Assistant, dark after sunset, always light, always dark.
+THEMES = ("home_assistant", "auto", "light", "dark")
+
+# Which kinds of entity each fixed reading may use.
+SLOTS: dict[str, tuple[str, ...]] = {
+    "weather": ("weather",),
+    "mode": ("input_select", "select", "sensor"),
+    "rate": ("sensor",),
+    "demand": ("sensor",),
+    "climate": ("climate",),
+    "heating_status": ("sensor",),
+    "parcel": ("sensor",),
+    "parcel_alert": ("binary_sensor", "input_boolean"),
+    "bin": ("sensor",),
+    "bin_when": ("sensor",),
+    "bin_alert": ("binary_sensor", "input_boolean"),
+    "forecast": ("sensor",),
+    "rates_today": ("event", "sensor"),
+    "rates_tomorrow": ("event", "sensor"),
+    "cost_electricity": ("sensor",),
+    "cost_gas": ("sensor",),
+    "water_meter": ("sensor",),
+    "water_flow": ("sensor",),
+    "water_problem": ("binary_sensor",),
+    "water_time": ("sensor",),
+    "water_camera": ("camera", "image"),
+}
+
+# How each kind of control can be shown. The first is the default.
+CONTROL_STYLES: dict[str, tuple[str, ...]] = {
+    "light": ("toggle", "slider"),
+    "fan": ("slider", "toggle"),
+    "switch": ("toggle",),
+    "input_boolean": ("toggle",),
+    "climate": ("target", "toggle"),
+    "number": ("target",),
+    "input_number": ("target",),
+}
+AUTO_DOMAINS = ("light", "fan")
+SUGGESTED_DOMAINS = (*AUTO_DOMAINS, "switch")

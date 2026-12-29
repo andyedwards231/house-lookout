@@ -1,0 +1,203 @@
+# How House Lookout works inside
+
+One integration, domain `house_lookout`. Two halves: **house pages** (a dashboard) and **security**. A fault in one must not stop the other.
+Everything is chosen by the user. No device, name, room or place is built in. Nothing chosen means nothing done.
+
+## 1. Files
+
+| File | Job |
+|---|---|
+| `engine/types.py` | Shared types. Read it first. Don't change it without agreement |
+| `engine/core.py` | `Engine`: every rule in part 2 |
+| `settings.py` | Security settings: shape, checks, upgrade, link following, `to_config()` |
+| `presence.py` | Who is home, from people and trackers |
+| `watch.py` | Home Assistant states to engine events |
+| `history.py` | Events and pictures |
+| `code.py` | The code |
+| `wording.py` | Every sentence for people: alerts, speech, history, buttons |
+| `notify.py` | Phones and their buttons |
+| `act.py` | Lights, speech, sirens, scripts, tablet screen, AI |
+| `sounds/` | Supplied siren sound |
+| `lookout.py` | Joins the parts. Saves and recovers |
+| `messages.py` | WebSocket commands in part 5, and the picture view |
+| `pages.py`, `layout.py`, `house.py`, `panel.py` | House pages, the one-time copy from Wall Panel, the sidebar page |
+| `alarm_control_panel.py`, `sensor.py`, `binary_sensor.py`, `event.py`, `button.py` | Entities |
+| `frontend/` | `panel.js` (shell), `views.js`, `logic.js`, `edit.js` (house); `lookout.js`, `alarm.js`, `setup.js` (security) |
+
+## 2. The rules
+
+`Engine` is plain Python, never sleeps and never reads a clock.
+
+```python
+class Engine:
+    def __init__(self, config: Config, memory: dict | None, now: float): ...
+    def handle(self, event: Event, now: float) -> list[Action]: ...
+    def tick(self, now: float) -> list[Action]: ...      # Safe to call at any time, any number of times.
+    def wake_at(self) -> float | None: ...               # When tick() next has something to do.
+    def start(self, now: float) -> list[Action]: ...     # Once after a restart. First action is SirenOff if sirens may be on.
+    def reconfigure(self, config: Config, now: float) -> list[Action]: ...
+    def memory(self) -> dict: ...                        # JSON. Enough to carry on after a restart.
+    def view(self, now: float) -> dict: ...              # Part 4.
+```
+
+**Watched.** An area is watched when the mode is in `area.modes`. In Off, Seen and Opened only make Record and Snapshot, never Tell, lights, sirens or Step.
+
+**Outside (`front`, `private`).** The first Seen starts a track: LightOn, Snapshot, Record `seen`, Step `seen`, level SEEN. Movement that isn't a person counts the same but uses twice the times. A clear shorter than `gap_seconds` doesn't stop the count. A longer one pauses it. Seen again within `resume_seconds` continues from the paused count; later starts a new one. Only seconds while seen count, plus short gaps.
+- At `first`: Tell `lingering` with FINE, and HAND_SIREN if the area allows it. Speak at Night. Snapshot, Step `first`, level LINGERING.
+- At `second`: Tell `still_there`, urgent, backup, speak at Night. LightFlash, Snapshot, Step `second`, level URGENT.
+- Each step fires once per track. When the track ends: LightRestore, Record `left` with how long, Clear, Step `over`.
+- Several outside areas seen together are one incident with separate counts. A person moving from one to another keeps the larger count.
+
+**Hold.** For `hold_seconds`, outside areas (`front`, `private`) make no Tell, no flash and no Step beyond `seen`. Light, Snapshot and Record carry on. A hold starts on FINE, GOING_OUT, Arrived, or an Opened/Seen in a `way_in` that came from indoors (part "From indoors"). A track that is still going when the hold ends starts counting from zero. A hold never affects the car, ways in or inside. FINE also ends the outside incident in progress.
+
+**Quieten.** The area's present track sends its first alert without speech, and its second as an ordinary alert, not urgent.
+
+**Car.** Opened on, while watched and `CarHome` isn't False: Tell `car_opened`, urgent, speak at Night, LightFlash, Snapshot, level URGENT, at most once in 5 minutes for each car. Not during a hold that began from indoors, GOING_OUT or Arrived. (FINE does not hold the car.) Seen in a car area acts like `front`.
+
+**Way in.** Opened on, while watched:
+- *From indoors*: the last inside or upstairs movement was within 60 s, inside isn't being watched or is let off, and mode is Night. Record `went_out`, start a hold, no countdown.
+- Otherwise level ENTRY: Tell `entry` with ITS_ME (phones, not urgent; speak at Night and Away), Snapshot, Step `entry`, countdown of `entry_seconds`. More doors opening doesn't restart it.
+- ITS_ME ends it: mode Off, Record `welcome`.
+- At the end: if any inside area was Seen since the door opened, break-in. If not: Tell `door_no_code`, urgent, level URGENT, and inside movement in the next 300 s is a break-in.
+- With `signs` = 1, the end of the countdown is a break-in by itself.
+A `way_in` Seen (a doorbell camera, say) acts like `front`.
+A door already open when the mode is turned on is ignored until it closes. Tell `left_open` names it, not urgent.
+
+**Inside.** At Night, inside watching has three states:
+- `waiting`: from when Night turns on until inside has been still for `settle_seconds`, and there has been Upstairs movement since Night turned on (only if `has_upstairs`).
+- `watching`.
+- `let_off`: Upstairs movement while watching, or ITS_ME in a warning. Goes back to `watching` once inside has been still for `settle_seconds`.
+In `waiting` and `let_off`, inside movement is only recorded (`moving_inside`), except after a door countdown began.
+In Away it is always `watching`, starting 60 s after Away turns on.
+
+Seen inside while `watching`, with no countdown running:
+- One device: Tell `one_sign`, urgent, Snapshot, level URGENT, at most once in 10 minutes. Speak at Night. With `signs` = 1 treat as confirmed.
+- A second, different device within `pair_seconds` is confirmed, unless `movers` is on and neither is a person.
+- Confirmed: level WARNING, Tell `warning`, urgent, speak in both modes, ITS_ME button, for `warning_seconds`. Then break-in.
+- ITS_ME in Night: let off, not Off. In Away: mode Off.
+- *Just arrived*: if Arrived was within `hold_seconds`, a confirmed pair with no door gives the ENTRY countdown instead of WARNING, and at the end Tell `door_no_code`, not sirens.
+
+**Break-in.** Level BREAK_IN. SirenOn(None, now + `siren_seconds`) if `sounders`, Tell `break_in`, urgent, backup, speak, STOP button, Snapshot every 10 s for the first minute, Record, Step `break_in`. During practice: no SirenOn, and Record `would_sirens` with practice=True. Everything else is the same.
+- Sirens stop at `siren_seconds` (SirenOff, Record `sirens_timed_out`), and never start again by themselves for this incident. The level stays BREAK_IN until STOP, a mode change, or 30 minutes with nothing seen.
+- STOP: SirenOff, level CHECKING, still watching. ALL_OK: mode Off. SOUND_AGAIN: sirens again for `siren_seconds`; allowed in practice, because a person asked.
+- In CHECKING, new inside movement is recorded only. After 10 minutes with no answer, back to QUIET, still watching.
+
+**Hand siren.** HAND_SIREN for an area with `hand_siren`: SirenOn(area, now + 60), Record. Works in every mode and in practice. STOP_HAND_SIREN or time ends it.
+
+**Mode changes.** SetMode to the same mode does nothing. Any change to Off: SirenOff if sounding, end every incident, LightRestore, Clear. Changing between Night and Away ends countdowns only if they were cancelled by a person. An `automatic` SetMode is ignored while the level is ENTRY, WARNING, BREAK_IN or CHECKING. Always ModeIs and Record `mode`.
+
+**Devices.** Device not ok: Record and Tell `fault`, not urgent, no speech, in every mode, once until it's ok again (Record `fault_over`). A device that isn't ok can't confirm anything, and what it last said is forgotten.
+
+**After a restart.** `start()` restores mode, holds, practice and let-off. Sirens that may have been on are turned off and stay off (`SirenOff`, Record `restarted`). A countdown or warning in progress becomes Tell `restarted_during`, urgent, with no sirens. Inside starts again as it was; Away waits 60 s.
+
+**Never.** No path sounds a siren outside by itself. No path sounds any siren in Off except HAND_SIREN. No path sounds sirens twice for an incident without a person asking.
+
+## 3. Settings
+
+Stored in `house_lookout.security`. A link to an entity is a `Ref`, exactly as in `layout.py`: `{"id": registry id or null, "entity_id": last known name}`.
+
+```jsonc
+{
+  "areas": [{
+    "id": "k1", "name": "Driveway", "kind": "front",      // front private car way_in inside
+    "when": "both",                                         // both night away
+    "people": [Ref],    // binary_sensor that means a person
+    "movement": [Ref],  // binary_sensor for movement or presence
+    "opens": [Ref],     // binary_sensor, lock, cover. For way_in and car
+    "cameras": [Ref],   // The first is the main one
+    "lights": [Ref],    // light, switch
+    "location": [Ref],  // device_tracker. For car
+    "times": null,      // or {"first": 30, "second": 120}
+    "hand_siren": false,
+    "sirens": [Sounder] // Only for the hand siren
+  }],
+  "sirens": [Sounder],  // Break-in. {"id","ref": siren|switch|media_player,"volume":0-100,"sound": null or media id}
+  "siren_minutes": 3,
+  "night": {"phones": [device_id], "speakers": [{"ref": media_player|assist_satellite|notify, "volume": 40}]},
+  "away":  {"phones": [device_id], "speakers": [...]},
+  "backup": [device_id],
+  "voice": Ref or null, // tts entity, for media_player speakers
+  "people": [{"id": "p1", "name": "Sam", "refs": [Ref]}],  // person, device_tracker
+  "night_on": {"how": "hand", "from": "22:30", "to": "06:30", "follow": null, "follow_state": "on"},  // hand time follow
+  "away_on": "ask",     // ask auto hand
+  "upstairs": [Ref],
+  "entry_seconds": 45,
+  "preset": "balanced", // relaxed balanced strict own. 60/240, 30/120, 15/60
+  "first": 30, "second": 120,
+  "signs": 2, "movers": false,
+  "practice": {"on": true, "days": 14, "until": null},  // until is set when setup is finished
+  "ai": {"on": false, "ref": null},    // ai_task entity
+  "tablets": [{"id": "t1", "name": "Hall tablet", "user_id": "…", "screen": Ref or null, "battery": Ref or null}],
+  "car_reminder": true, "history_days": 14,
+  "wording": {},        // key: sentence, for speech the user changed
+  "scripts": {},        // step: Ref of a script
+  "finished": false     // Setup not finished means no mode but Off
+}
+```
+
+The code is **not** in here. `code.py` keeps salt and scrypt hash in its own private file. Settings sent to a page say only `"code_set": true`.
+
+**Presence.** One person: home if any usable ref says `home`. Out only if every ref is usable and says something else. Otherwise unknown. Usable means not unavailable or unknown, and for a GPS tracker saying *away*, seen within 2 hours. An old "home" still means home. Everyone out needs every person out for 5 minutes. No people means nobody can be out. Arrived is a change to home after at least 5 minutes out, never from a restart or a dropout.
+
+**Watching states.** Ignore a change from or to `unavailable`, `unknown` or missing, and anything in the first 60 s after Home Assistant starts. A device counts as failed after 3 minutes unavailable (10 after start). A sensor that is `on` when it comes back counts only after its next `off`.
+
+## 4. What pages receive
+
+`house_lookout/security/subscribe` sends this now and after changes, at most twice a second:
+
+```jsonc
+{
+  "ready": true, "finished": true, "mode": "night", "level": "quiet", "since": 1767000000,
+  "headline": "All quiet", "detail": "Nobody has stayed outside tonight.",
+  "admin": true, "tablet": false,      // tablet: this account belongs to a wall tablet
+  "needs_code": false,                 // whether this account needs the code to turn off or stop
+  "code_set": true,
+  "practice_until": null,
+  "countdown": null,                   // or {"kind": "entry"|"warning", "ends": 1767000045, "seconds": 45}
+  "sirens": null,                      // or {"until": …, "area": null or area id, "started": …}
+  "hold_until": null,
+  "inside": "watching",                // waiting watching let_off off
+  "incident": null,                    // or {"id","area","device","started","count","first","second","times":[{"at","text"}]}
+  "areas": [{"id","name","kind","watched": true, "state": "quiet|seen|open|moving|locked|unlocked|away|fault",
+             "text": "Closed", "at": …, "cameras": ["camera.x"], "hand_siren": true, "box": null}],
+  "problems": [{"id","text","since"}],
+  "protected": "full"                  // off partly full
+}
+```
+
+A page counts down by itself from `ends`, using the server's time sent in each message as `now`.
+
+## 5. Messages
+
+All start `house_lookout/`. Errors use code `not_ready`, `not_allowed`, `wrong_code`, `wait`, `invalid`, `conflict`, with a sentence a person can read.
+
+| Command | Who | Sends | Result |
+|---|---|---|---|
+| `security/subscribe` | anyone signed in | | part 4 |
+| `security/mode` | anyone | `mode`, `code?` | Turning on never needs a code. Turning off, or from Away to Night, does unless admin |
+| `security/press` | anyone | `press`, `area?`, `code?` | `its_me`, `stop`, `all_ok` need the code unless admin. `sound_again` and `hand_siren` don't |
+| `security/history` | anyone | `from`, `to` | `{"events": [{"id","at","end","key","level","area","text","why":[{"at","text"}],"picture": url or null,"practice"}]}` |
+| `setup/get` | admin | | `{"revision","settings","code_set","options"}` |
+| `setup/save` | admin | `revision`, `settings` | `{"revision"}` |
+| `setup/code` | admin | `code` (4 to 8 numbers) | |
+| `setup/test` | admin | `what`: `siren` `speaker` `phone` `light` `all`, `id?` | `{"results":[{"name","ok","text"}]}` Quiet and short |
+| `setup/check` | admin | `settings` | `{"checks":[{"ok","name","text"}]}` |
+| `setup/finish` | admin | | Starts practice or goes live |
+
+`options` in `setup/get`: `{"entities": [{"id","entity_id","name","domain","device_class","area","platform"}], "phones": [{"id","name"}], "users": [{"id","name","admin"}], "voices": […]}`.
+
+After 5 wrong codes, each further try waits: 5 s, then 10, 20, 40, up to 60. The wait is for the account that typed them, never for everyone.
+
+Pictures: `/api/house_lookout/picture/<id>`, signed-in only, sent to pages as signed paths. Files live in `<config>/house_lookout/pictures/`, never in `www`. Oldest go first past `history_days` or 1 GB.
+
+## 6. Wording
+
+Short, everyday British English, in sentences a tired person understands. No jargon, no emoji, no long dashes, curly apostrophes in page text. Say what is happening, where, then what to do. A sentence never claims more than is known: "Someone is on the driveway", not "intruder". Message keys are the ones named in part 2, plus `quieter`, `everyone_out`, `welcome_home`, `car_unlocked`, `practice_over`, `low_battery`.
+
+## 7. Working rules
+
+- Python 3.14, ruff clean, lines to 100. `import probatio as vol`, as in the existing files. No new requirements in the manifest.
+- Small, plain code. No layers for later. A comment only where the reason isn't obvious.
+- One failing device call never stops the others: catch, log once, report a problem.
+- Never log or send out the code, a location, or a picture.
+- Tests use invented homes only. Never real names, places or entity IDs.
