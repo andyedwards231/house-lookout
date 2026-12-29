@@ -73,6 +73,15 @@ class Sign:
 
 
 @dataclass(slots=True)
+class Out:
+    """Someone in the house opened this door, and may be out."""
+
+    at: When
+    closed: When | None = None
+    back: bool = False  # The door has opened again. Done once they're seen inside.
+
+
+@dataclass(slots=True)
 class State:
     now: When
     mode: Mode = Mode.OFF
@@ -97,6 +106,7 @@ class State:
     hold_until: When | None = None
     car_hold_until: When | None = None
     leaving_until: When | None = None
+    out: dict[str, Out] = field(default_factory=dict)  # By door device.
 
     # Inside.
     inside: str = "off"
@@ -136,6 +146,7 @@ def load(data: dict[str, Any]) -> State:
     }
     state.tracks = {area: _make(Track, track) for area, track in state.tracks.items()}
     state.signs = {device: _make(Sign, sign) for device, sign in state.signs.items()}
+    state.out = {device: _make(Out, out) for device, out in state.out.items()}
     state.sirens = {area: _make(Siren, siren) for area, siren in state.sirens.items()}
     if state.inner is not None:
         state.inner = _make(Inner, state.inner)
@@ -151,6 +162,7 @@ def _make(cls, data: dict[str, Any]):
 def shift(state: State, by: float) -> None:
     """Move every moment, so a corrected clock doesn't stretch a countdown or a siren."""
     parts = [state, *state.tracks.values(), *state.signs.values(), *state.sirens.values()]
+    parts += state.out.values()
     if state.inner is not None:
         parts.append(state.inner)
     for part in parts:
