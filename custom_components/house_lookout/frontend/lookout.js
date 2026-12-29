@@ -106,7 +106,9 @@ export function actions(context, camera) {
   const siren = sirenButton(data, guard, camera);
   if (!on(data)) return `${button("Turn on Night", "mode", "night")}${siren}`;
   if (data.hold_until > server) return `${button("Start alerts again", "press", "alerts_on")}${siren}`;
-  return `${["seen", "lingering", "urgent"].includes(data.level) ? button("It’s fine", "press", "fine") : button("I’m going outside", "press", "going_out")}${siren}`;
+  if (["seen", "lingering", "urgent"].includes(data.level)) return `${button("It’s fine", "press", "fine")}${siren}`;
+  // With Away on, nobody is in to go out.
+  return `${data.mode === "night" ? button("I’m going outside", "press", "going_out") : ""}${siren}`;
 }
 
 function notes({ guard, server, zone }) {
