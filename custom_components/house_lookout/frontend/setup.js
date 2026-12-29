@@ -186,7 +186,7 @@ function areaPage(context, area) {
 
 /** Without a sensor upstairs, nothing tells someone who lives here from someone who broke in. */
 const nightWarning = (area, draft) => (area.kind === "inside" && ["both", "night"].includes(area.when) && !draft.upstairs.length && area.movement.length + area.people.length
-  ? "Without a sensor upstairs, going downstairs at night will set off an alert. Add one under Night and Away, or watch this area only when you’re away." : "");
+  ? "Without a sensor upstairs, Lookout can’t tell you from a burglar at night. Movement here will only count after a door opens. You can add a sensor under Night and Away." : "");
 
 function soundStep(context) {
   const { setup } = context.ui;

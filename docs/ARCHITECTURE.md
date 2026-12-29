@@ -105,6 +105,10 @@ These replace whatever above says otherwise.
 7. Record keys: a press is recorded under its own name (`stop`, not `stopped`). `opened` is a door or car seen to open when nothing follows from it.
 8. `view()["incident"]` also has `can_sound`: whether SOUND_AGAIN would work now.
 
+9. **On their way down.** At Night inside isn't watched until 120 s after the last Upstairs movement. Upstairs movement after the last movement inside means a door isn't "from indoors".
+10. **Coming back in.** After `went_out` at Night, the same door opening again within `hold_seconds` is that person coming back: Record `came_back`, no countdown, and inside stays let off until it has been still. Any other door is a countdown as usual.
+11. **No sensor upstairs.** At Night nothing can then tell a resident from a burglar, so movement inside counts only after a door. Inside's state is `doors`: movement is recorded, never alerted, unless a door countdown is running or ended with no code. Away is unchanged.
+
 **How often people may be disturbed.** In the pretend months, with upstairs sensors and everyone behaving normally: no sirens, and at most about 3 urgent alerts a month, with or without pets. Every urgent alert left over must be one a person would agree with.
 
 ## 3. Settings
@@ -171,7 +175,7 @@ The code is **not** in here. `code.py` keeps salt and scrypt hash in its own pri
   "countdown": null,                   // or {"kind": "entry"|"warning", "ends": 1767000045, "seconds": 45}
   "sirens": null,                      // or {"until": …, "area": null or area id, "started": …}
   "hold_until": null,
-  "inside": "watching",                // waiting watching let_off off
+  "inside": "watching",                // waiting watching let_off doors off
   "incident": null,                    // or {"id","area","device","started","count","first","second","times":[{"at","text"}]}
   "areas": [{"id","name","kind","watched": true, "state": "quiet|seen|open|moving|locked|unlocked|away|fault",
              "text": "Closed", "at": …, "cameras": ["camera.x"], "hand_siren": true, "box": null}],
