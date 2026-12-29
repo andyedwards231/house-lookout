@@ -1052,10 +1052,10 @@ def _indoors(hass: HomeAssistant, settings: Settings) -> list[_Problem]:
             "Only one device watches indoors. It takes two to confirm someone is inside, "
             "so sirens won’t sound unless a door opens too."
         )
-    elif settings["movers"] and not people:
+    elif settings["movers"] and len(people) < 2:
         text = (
-            "Nothing indoors can tell a person from a pet, so sirens won’t sound "
-            "unless a door opens too."
+            "With pets or a robot vacuum, it takes two devices that spot people to confirm "
+            "someone is inside, so sirens won’t sound unless a door opens too."
         )
     else:
         return []

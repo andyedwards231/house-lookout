@@ -109,6 +109,9 @@ These replace whatever above says otherwise.
 10. **Coming back in.** After `went_out` at Night, the same door opening again within `hold_seconds` is that person coming back: Record `came_back`, no countdown, and inside stays let off until it has been still. Any other door is a countdown as usual.
 11. **No sensor upstairs.** At Night nothing can then tell a resident from a burglar, so movement inside counts only after a door. Inside's state is `doors`: movement is recorded, never alerted, unless a door countdown is running or ended with no code. Away is unchanged.
 
+12. **Cats taken for people.** With `movers` on, only two different devices that each see a person confirm someone inside. One of them alone still makes `one_sign`.
+13. Someone may be out: going out while Lookout is Off counts for rule 10 too. While someone may be out, or was downstairs within 60 s, a door countdown gets the warning before a break-in. Coming back through a door left open gets a countdown first.
+
 **How often people may be disturbed.** In the pretend months, with upstairs sensors and everyone behaving normally: no sirens, and at most about 3 urgent alerts a month, with or without pets. Every urgent alert left over must be one a person would agree with.
 
 ## 3. Settings

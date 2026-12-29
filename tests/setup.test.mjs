@@ -369,7 +369,7 @@ test("pets, and downstairs at night with no sensor upstairs, are explained plain
   const settings = full();
   const strict = await open({ settings }, "strict");
   await strict.set("movers", true);
-  assert.match(strict.html, /Movement alone never sounds a siren or wakes anyone\. A door, or a sensor that spots people, has to agree\./);
+  assert.match(strict.html, /Movement alone never sounds a siren or wakes anyone\. Before a siren, a door has to open, or two devices that spot people have to agree\./);
   const warned = async (upstairs, change = {}) => {
     const page = await open({ settings: { ...full(), upstairs } }, "areas");
     await page.press("area", { value: "a4" });
