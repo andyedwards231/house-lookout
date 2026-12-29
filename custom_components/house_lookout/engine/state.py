@@ -107,6 +107,8 @@ class State:
     moved_anywhere: When | None = None
     upstairs: list[str] = field(default_factory=list)
     upstairs_moved: When | None = None
+    went_in: When = 0.0  # When movement last started inside, and upstairs. The later one says
+    went_up: When = 0.0  # which way they were going.
     gone_up: bool = False  # Movement upstairs since Night was turned on.
     signs: dict[str, Sign] = field(default_factory=dict)
     one_sign_at: When | None = None

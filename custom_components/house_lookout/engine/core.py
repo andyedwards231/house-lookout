@@ -45,6 +45,7 @@ from .types import (
 LEAVING_SECONDS = 120  # After Away is turned on by hand. Inside isn't watched until then.
 AWAY_WAIT = 60  # The same when nobody was there to leave, and after a restart.
 INDOORS_SECONDS = 60  # A door opened this soon after movement indoors was opened from indoors.
+UPSTAIRS_SECONDS = 120  # Someone who has just moved upstairs may be on their way down.
 HAND_SIREN_SECONDS = 60
 CAR_SECONDS = 300
 TRAP_SECONDS = 300  # After a door with no code, movement inside is a break-in for this long.
@@ -496,6 +497,8 @@ class Engine:
         if s.mode is not Mode.NIGHT or s.inside == "watching":
             return self._leaving()
         inside = [area for area in self._config.areas if area.kind is Kind.INSIDE]
+        if inside and s.went_up > s.went_in:
+            return False  # They went back up, so this door isn't them.
         if any(s.seen.get(area.id) for area in inside):
             return True
         # Upstairs isn't the door, so it's only a guess for a home with nothing better.
@@ -613,6 +616,8 @@ class Engine:
     def _seen_inside(self, area: Area, event: Seen) -> None:
         s = self._s
         s.moved_anywhere = s.now
+        if event.on:
+            s.went_in = s.now
         if not self._watched(area):
             if event.on:
                 self._record("moving_inside", area=area.id, params={"device": event.device})
@@ -769,6 +774,7 @@ class Engine:
             s.upstairs.remove(event.device)
             return
         s.upstairs.append(event.device)
+        s.went_up = s.now
         s.gone_up = True
         if s.inner is not None:
             s.inner.roused = True
@@ -792,7 +798,8 @@ class Engine:
             return None
         if s.inside == "waiting" and self._config.has_upstairs and not s.gone_up:
             return None
-        return max(s.inside_since, s.moved or 0) + self._config.settle_seconds
+        still = max(s.inside_since, s.moved or 0) + self._config.settle_seconds
+        return max(still, (s.upstairs_moved or 0) + UPSTAIRS_SECONDS)
 
     def _start_watching(self) -> None:
         self._s.inside = "watching"
