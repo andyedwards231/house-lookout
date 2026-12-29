@@ -113,6 +113,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .heard{position:absolute;top:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 /* messages */
 .toast{position:fixed;left:50%;bottom:calc(24px + ${inset("bottom")});transform:translateX(-50%);background:#14211F;color:#fff;border-radius:14px;padding:6px 6px 6px 18px;z-index:9;width:max-content;max-width:min(620px,calc(100% - 32px));font-weight:500;font-size:18px;display:flex;align-items:center;gap:10px;box-shadow:0 0 0 1px #ffffff33,0 12px 32px #0005}.toast button{width:44px;height:44px;display:grid;place-items:center;flex:none}
+:has(>.setup)~* .toast{bottom:auto;top:calc(20px + ${inset("top")})}
 .lost{position:fixed;left:50%;top:${inset("top")};transform:translateX(-50%);background:#8A2F08;color:#fff;border-radius:0 0 14px 14px;padding:8px 18px;z-index:8;font-weight:600;width:max-content;max-width:100%}
 .pill{border-radius:12px;padding:0 16px;min-height:44px;font-weight:600;background:var(--well);white-space:nowrap;flex:none;justify-self:start;align-self:flex-start}.row .pill,.group .pill{align-self:center}.pill.d{background:var(--ink);color:var(--bg)}.pill:disabled{opacity:.4}
 /* edit */

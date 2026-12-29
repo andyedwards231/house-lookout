@@ -52,16 +52,16 @@ test("a new home starts with nothing chosen, and opening every page chooses noth
   assert.equal(page.sent("save").length, 0);
 });
 
-test("a new area has nothing pressed, and lists only offer", async () => {
+test("a new area has only its times chosen, and lists only offer", async () => {
   const page = await open({});
   await page.press("new");
-  assert.ok(!page.html.includes('aria-pressed="true"'));
+  assert.ok(!page.html.includes('aria-pressed="true"'), "that comes with the kind");
   assert.ok(!page.html.includes("What spots people?"), "questions wait for the kind of place");
   const [area] = page.setup.draft.areas;
   for (const kind of ["front", "private", "car", "way_in", "inside"]) {
     await page.set(`areas/${area.id}/kind`, kind);
     for (const { data } of page.controls().filter((each) => each.data.do === "setup-pick")) { await page.press("pick", { key: data.key }); assert.ok(page.html); await page.press("unpick"); }
-    assert.deepEqual(plain(area), { id: area.id, name: "", kind, when: "", people: [], movement: [], opens: [], cameras: [], lights: [], location: [], times: null, hand_siren: false, sirens: [] });
+    assert.deepEqual(plain(area), { id: area.id, name: "", kind, when: "both", people: [], movement: [], opens: [], cameras: [], lights: [], location: [], times: null, hand_siren: false, sirens: [] });
   }
 });
 

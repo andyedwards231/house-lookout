@@ -49,7 +49,7 @@ export const asks = (area, question) => Boolean(ASKS[area.kind]?.includes(questi
 export const PRESETS = { relaxed: [60, 240], balanced: [30, 120], strict: [15, 60] };
 export const STEPS = { siren_minutes: [1, 10, 1], entry_seconds: [15, 120, 15], first: [15, 300, 15], second: [30, 600, 30], volume: [10, 100, 10], days: [1, 60, 1], history_days: [1, 60, 1] };
 
-export const newArea = () => ({ id: newId(), name: "", kind: "", when: "", people: [], movement: [], opens: [], cameras: [], lights: [], location: [], times: null, hand_siren: false, sirens: [] });
+export const newArea = () => ({ id: newId(), name: "", kind: "", when: "both", people: [], movement: [], opens: [], cameras: [], lights: [], location: [], times: null, hand_siren: false, sirens: [] });
 const untouched = (area) => JSON.stringify({ ...area, id: "" }) === JSON.stringify({ ...newArea(), id: "" });
 
 /* ---------- What can be chosen ---------- */
