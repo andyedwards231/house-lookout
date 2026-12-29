@@ -147,18 +147,17 @@ class Phones:
         service = (self.hass.data.get("mobile_app") or {}).get("notify")
         if device is None or service is None:
             return None
-        for entry_id in device.config_entries:
-            entry = self.hass.config_entries.async_get_entry(entry_id)
-            if entry is None or entry.domain != "mobile_app":
-                continue
-            for name, webhook_id in service.registered_targets.items():
-                if webhook_id == entry.data.get("webhook_id"):
-                    return _Phone(
-                        device_id,
-                        self._phone_name(device_id),
-                        f"notify.{name}",
-                        entry.data.get("manufacturer") == "Apple",
-                    )
+        entry = self.hass.config_entries.async_get_entry(device.config_entry_id)
+        if entry is None or entry.domain != "mobile_app":
+            return None
+        for name, webhook_id in service.registered_targets.items():
+            if webhook_id == entry.data.get("webhook_id"):
+                return _Phone(
+                    device_id,
+                    self._phone_name(device_id),
+                    f"notify.{name}",
+                    entry.data.get("manufacturer") == "Apple",
+                )
         return None
 
     def _tell(self, tell: Tell) -> None:
