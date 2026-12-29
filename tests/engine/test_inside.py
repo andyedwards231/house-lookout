@@ -251,7 +251,9 @@ def test_waiting_until_gone_upstairs():
     home.wait(5000)
     assert home.view["inside"] == "waiting"
     home.up()
-    home.wait(0)
+    home.wait(119)
+    assert home.view["inside"] == "waiting", "they may be on their way down"
+    home.wait(1)
     assert home.view["inside"] == "watching"
 
 
