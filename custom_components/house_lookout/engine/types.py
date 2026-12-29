@@ -136,6 +136,7 @@ class Press(StrEnum):
     SOUND_AGAIN = "sound_again"  # After the code: sirens again.
     HAND_SIREN = "hand_siren"  # Press and hold, needs area.
     STOP_HAND_SIREN = "stop_hand_siren"
+    ALERTS_ON = "alerts_on"  # Ends a hold now.
 
 
 @dataclass(frozen=True, slots=True)

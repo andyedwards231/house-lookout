@@ -22,7 +22,7 @@ Everything is chosen by the user. No device, name, room or place is built in. No
 | `messages.py` | WebSocket commands in part 5, and the picture view |
 | `pages.py`, `layout.py`, `house.py`, `panel.py` | House pages, the one-time copy from Wall Panel, the sidebar page |
 | `alarm_control_panel.py`, `sensor.py`, `binary_sensor.py`, `event.py`, `button.py` | Entities |
-| `frontend/` | `panel.js` (shell), `views.js`, `logic.js`, `edit.js` (house); `lookout.js`, `alarm.js`, `setup.js` (security) |
+| `frontend/` | `panel.js` (shell), `views.js`, `logic.js`, `edit.js` (house); `lookout.js`, `alarm.js`, `guard.js` (live data, code, cameras, tablet moves), `setup.js`, `setup-choices.js` (security) |
 
 ## 2. The rules
 
@@ -91,6 +91,21 @@ Seen inside while `watching`, with no countdown running:
 **After a restart.** `start()` restores mode, holds, practice and let-off. Sirens that may have been on are turned off and stay off (`SirenOff`, Record `restarted`). A countdown or warning in progress becomes Tell `restarted_during`, urgent, with no sirens. Inside starts again as it was; Away waits 60 s.
 
 **Never.** No path sounds a siren outside by itself. No path sounds any siren in Off except HAND_SIREN. No path sounds sirens twice for an incident without a person asking.
+
+### Changes agreed after the first tests
+
+These replace whatever above says otherwise.
+
+1. **Leaving.** After Away is turned on by hand, 120 s (not 60) count as leaving. Inside starts being watched after 120 s. Any door, and any car, opened in that time is recorded as leaving and starts a hold that covers the car, with no countdown and no alert.
+2. **A resident coming down.** At Night, a siren never follows straight from a door if a resident may be about. When a door countdown ends with inside movement, or inside movement comes after a door with no code: if there was Upstairs movement since the door opened, or the home has no upstairs sensors, the level goes to WARNING for `warning_seconds` first, with its Tell. Otherwise, and always in Away, it is a break-in at once, as before.
+3. **From indoors** at Night needs movement in an `inside` area within 60 s, or still going. Upstairs movement counts only in a home with no `inside` areas. It also makes a quiet Tell `went_out` (level QUIET, no speech, not urgent), so a door opened in the night is never only in the history.
+4. **After one sign.** While a `one_sign` incident is active, Upstairs movement lets inside off as usual, but the next different device to see movement inside makes a Tell `more_inside`: urgent, spoken at Night, buttons ITS_ME and SOUND_AGAIN, once per incident. It never sounds a siren by itself, because someone is awake and may be the one moving. SOUND_AGAIN then sounds the sirens as if after a break-in, and ITS_ME ends the incident and lets inside off.
+5. **Pets or a robot vacuum** (`movers`). Inside movement that isn't a person never makes `one_sign`. The first in each period of Night or Away makes a Tell `pet_or_person`: quiet, no speech, not urgent. The rest are only recorded. It still counts after a door opened with no code, and beside a person seen by another device.
+6. **Alerts back on.** Press `ALERTS_ON` ends a hold now. Tracks still going count from zero.
+7. Record keys: a press is recorded under its own name (`stop`, not `stopped`). `opened` is a door or car seen to open when nothing follows from it.
+8. `view()["incident"]` also has `can_sound`: whether SOUND_AGAIN would work now.
+
+**How often people may be disturbed.** In the pretend months, with upstairs sensors and everyone behaving normally: no sirens, and at most about 3 urgent alerts a month, with or without pets. Every urgent alert left over must be one a person would agree with.
 
 ## 3. Settings
 
@@ -166,6 +181,8 @@ The code is **not** in here. `code.py` keeps salt and scrypt hash in its own pri
 ```
 
 A page counts down by itself from `ends`, using the server's time sent in each message as `now`.
+
+Also in the page data: `devices` (how many are followed), `tested_at` (the last full test, or null), and `can_sound` in `incident`. `needs_code` is false for an account that has just stopped the sirens with the right code, until the incident is over, so nobody types it twice. History events also have `mode` when the event is a mode change. `press` also takes `alerts_on`, which anyone may send. `security/press` with `sound_again` is allowed whenever `can_sound` is true.
 
 ## 5. Messages
 
