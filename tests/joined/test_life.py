@@ -1,5 +1,8 @@
 """Ordinary days, and one that isn't."""
 
+import asyncio
+from unittest.mock import patch
+
 from custom_components.house_lookout.const import DOMAIN
 
 from .conftest import CODE
@@ -373,3 +376,68 @@ async def test_the_ai_can_only_quieten(home):
     assert "A person on the path next door." in home.sent[0]["message"]
     await home.wait(95)
     assert home.level == "lingering"
+
+
+async def test_out_in_the_night_and_back(home):
+    await home.start()
+    await night(home)
+    await home.blip("landing")
+    await home.blip("hall")
+    home.on("back_door")
+    await home.wait(5)
+    home.off("back_door")
+    assert home.titles == ["Back door opened"] and home.level == "quiet"
+    await home.wait(120, 15)
+    await home.blip("back_door")
+    await home.blip("hall")
+    await home.wait(60)
+    assert len(home.titles) == 1 and home.called("siren.turn_on") == 0
+    texts = [each["text"] for each in await home.history()]
+    assert "Back door opened again. Someone came back in" in texts
+
+
+async def test_night_with_nothing_upstairs(home):
+    """Movement inside is only kept, and only a door starts anything."""
+    await home.start(upstairs=[])
+    await home.ok("alex", "security/mode", mode="night")
+    assert home.lookout.view()["inside"] == "doors"
+    assert home.hass.states.get("alarm_control_panel.house_lookout").state == "armed_night"
+    await home.wait(700, 15)
+    await home.blip("hall")
+    await home.blip("kitchen")
+    await home.wait(30)
+    assert home.titles == [] and home.level == "quiet"
+    await home.wait(700, 15)
+    home.on("front_contact")
+    await home.settle()
+    assert home.level == "entry"
+    await home.blip("hall")
+    await home.wait(43)
+    assert home.level == "warning" and home.called("siren.turn_on") == 0
+    await home.wait(30)
+    assert home.level == "break_in" and home.called("siren.turn_on") >= 1
+
+
+async def test_a_stuck_disk_never_holds_up_the_sirens(home):
+    await home.start()
+    await away(home)
+
+    async def stuck(_data):
+        await asyncio.Event().wait()
+
+    home.on("front_contact")
+    await home.blip("hall")
+    await home.wait(38)
+    assert home.level == "entry" and home.called("siren.turn_on") == 0
+    with (
+        patch.object(home.lookout._memory, "async_save", stuck),
+        patch.object(home.lookout.actor.sirens._store, "async_save", stuck),
+    ):
+        while home.level == "entry":
+            await home.wait(0.5)
+        began = home.lookout.now()
+        while not home.called("siren.turn_on") and home.lookout.now() - began < 10:
+            await home.wait(0.1)
+        assert home.lookout.now() - began <= 2.1
+        await home.ok("sam", "security/press", press="stop")
+        assert home.hass.states.get("siren.hall").state == "off"

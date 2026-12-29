@@ -74,7 +74,15 @@ _SAVE = 0.5  # The sirens' own list waits for the disk too, so together it stays
 _SAVE_LATER = 10
 _ROUTINE = timedelta(seconds=15)
 _PAGES = 0.5  # At most twice a second.
-_DOORS = ("entry", "door_no_code", "warning", "left_open", "went_out", "opened")
+_DOORS = (
+    "entry",
+    "door_no_code",
+    "warning",
+    "left_open",
+    "went_out",
+    "came_back",
+    "opened",
+)
 _LINES = 200
 _ALERTING = (Level.ENTRY, Level.WARNING, Level.BREAK_IN, Level.CHECKING)
 

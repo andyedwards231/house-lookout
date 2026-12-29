@@ -55,4 +55,5 @@ class Practice(LookoutEntity, BinarySensorEntity):
     @callback
     def read(self) -> None:
         """Look at when practice ends."""
-        self._attr_is_on = self.lookout.view()["practice_until"] is not None
+        until = self.lookout.view()["practice_until"]
+        self._attr_is_on = self.lookout.settings["finished"] and until is not None
