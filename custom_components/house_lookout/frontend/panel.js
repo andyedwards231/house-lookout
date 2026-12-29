@@ -1,7 +1,11 @@
 // House Lookout: the page itself. It listens to Home Assistant, redraws when something shown changes, and handles taps.
-import { MINUTE, command, controlView, historyPoints, isDark, lightsOn, domainOf, safePicture, snap, stateOf, watched, weekStart } from "./logic.js";
+import { MINUTE, command, controlView, esc, historyPoints, isDark, lightsOn, domainOf, safePicture, snap, stateOf, useHome, watched, weekStart } from "./logic.js";
 import { FONT, STYLE } from "./style.js";
-import { controlKey, everyone, notices, pageView } from "./views.js";
+import { controlKey, everyone, notices, pageView, shownTabs, top } from "./views.js";
+import { alarmStage, alarmView, announce, asideView } from "./alarm.js";
+import { Guard, Link } from "./guard.js";
+import { alarmCamera, bigPicture, camerasOf, lookoutPage } from "./lookout.js";
+import { SETUP_STYLE, setupActions, setupView } from "./setup.js";
 import { choose, copy, dropProblem, editView, follow, linkArea, move, newControl, newId, problemPath, remove, unnamed } from "./edit.js";
 
 const DOMAIN = "house_lookout";
@@ -41,8 +45,8 @@ function loadFont() {
   face.load().then((font) => document.fonts.add(font), () => { fontAsked = false; });
 }
 
-/** Load Home Assistant's own map card, even when no dashboard has been opened yet. */
-async function mapHelpers() {
+/** Load Home Assistant's own cards, for the map and live cameras, even when no dashboard has been opened yet. */
+async function cardHelpers() {
   if (typeof window.loadCardHelpers !== "function") {
     // Only the dashboard code offers the cards. Ask Home Assistant's page loader for it.
     await customElements.whenDefined("partial-panel-resolver");
@@ -56,6 +60,15 @@ const within = (promise, time) => {
   return Promise.race([promise, new Promise((_, fail) => { timer = setTimeout(() => fail(new Error("Too slow")), time); })]).finally(() => clearTimeout(timer));
 };
 
+/** A fault in the security pages must not take the house pages with it, or the other way round. */
+function safely(draw, instead) {
+  try { return draw(); } catch (error) {
+    console.error("House Lookout couldn’t draw part of the page", error);
+    return instead;
+  }
+}
+const BROKEN = '<div class="page"><div class="card fill" role="alert"><p>This page couldn’t be shown. Reload it, or restart Home Assistant if that doesn’t help.</p></div></div>';
+
 const Base = typeof HTMLElement === "undefined" ? class {} : HTMLElement;
 
 export class HouseLookoutPage extends Base {
@@ -63,10 +76,12 @@ export class HouseLookoutPage extends Base {
     super();
     this._ui = {
       tab: "home", room: null, menu: false, connected: true, waiting: "", message: null, problems: 0, badPictures: new Map(),
-      pending: {}, lightsBusy: false, water: null, camera: null, map: "loading", editor: null,
+      pending: {}, lightsBusy: false, water: null, camera: null, map: "loading", editor: null, setup: null,
     };
     this._layout = null;
     this._watch = new Set();
+    this._house = new Link(`${DOMAIN}/subscribe`, { receive: (data) => this._receive(data), back: () => { this._ui.badPictures.clear(); this._tick(); } });
+    this._guard = new Guard(this, { cards: cardHelpers, within });
   }
 
   /* ----- What Home Assistant gives the page ----- */
@@ -77,6 +92,8 @@ export class HouseLookoutPage extends Base {
     if (!hass) return;
     this._menu();
     if (this._map) this._map.hass = hass;
+    this._guard.hass = hass;
+    if (hass.connected !== old?.connected) this._guard.connected(hass.connected !== false);
     if (old?.connection !== hass.connection && this.isConnected) this._connect();
     if (!old || this._matters(old, hass)) this._draw();
   }
@@ -94,7 +111,7 @@ export class HouseLookoutPage extends Base {
 
   /** Whether anything on the page changed. Home Assistant calls many times a second. */
   _matters(old, hass) {
-    if (hass.connected !== old.connected || hass.user !== old.user || hass.config?.time_zone !== old.config?.time_zone || hass.themes?.darkMode !== old.themes?.darkMode) return true;
+    if (hass.connected !== old.connected || hass.user !== old.user || hass.config !== old.config || hass.locale !== old.locale || hass.themes?.darkMode !== old.themes?.darkMode) return true;
     if (old.states === hass.states) return false;
     for (const id of this._watch) if (old.states[id] !== hass.states[id]) return true;
     return false;
@@ -105,10 +122,13 @@ export class HouseLookoutPage extends Base {
     loadFont();
     this._size = new ResizeObserver(() => this._measure());
     this._size.observe(this);
-    this._seen = () => { if (!document.hidden) this._tick(); };
+    this._seen = () => { if (document.hidden) this._guard.sleep(); else this._tick(); };
     document.addEventListener("visibilitychange", this._seen);
     this._resized = () => this._measure();
     window.addEventListener("resize", this._resized);
+    this._went = () => this._address();
+    window.addEventListener("location-changed", this._went);
+    this._address();
     this._slow = setTimeout(() => this._set({ waiting: "Starting up…" }), 1500);
     this._measure();
     this._connect();
@@ -119,20 +139,31 @@ export class HouseLookoutPage extends Base {
     this._size?.disconnect();
     document.removeEventListener("visibilitychange", this._seen);
     window.removeEventListener("resize", this._resized);
-    for (const timer of [this._slow, this._minute, this._retry, this._messageTimer]) clearTimeout(timer);
+    window.removeEventListener("location-changed", this._went);
+    for (const timer of [this._slow, this._minute, this._messageTimer]) clearTimeout(timer);
     cancelAnimationFrame(this._frame);
     this._frame = null;
     for (const key of Object.keys(this._ui.pending)) this._settle(key);
     this._closeMap();
-    this._disconnect();
+    this._house.close();
+    this._guard.close();
+  }
+
+  /** A notification opens the page with ?tab=lookout. */
+  _address() {
+    const tab = new URLSearchParams(window.location.search).get("tab");
+    if (!shownTabs({ layout: this._layout }).some(([key]) => key === tab) || (this._layout && this._ui.tab === tab)) return;
+    this._do_tab({ value: tab });
   }
 
   _build() {
     const root = this.attachShadow({ mode: "open" });
-    root.innerHTML = `<style>${STYLE}</style><div class="root"><div></div><div></div></div>`;
+    root.innerHTML = `<style>${STYLE}${SETUP_STYLE}</style><div class="root"><div></div><div></div><div></div><div class="heard" role="alert"></div></div>`;
     this._root = root.lastElementChild;
-    [this._body, this._notices] = this._root.children;
+    [this._body, this._alarm, this._notices, this._spoken] = this._root.children;
     root.addEventListener("click", (event) => this._click(event));
+    root.addEventListener("pointerdown", (event) => this._guard.hold(event));
+    root.addEventListener("contextmenu", (event) => { if (event.target.closest?.("[data-hold]")) event.preventDefault(); });
     root.addEventListener("input", (event) => this._input(event));
     root.addEventListener("change", (event) => this._change(event));
     root.addEventListener("keydown", (event) => this._key(event));
@@ -140,6 +171,8 @@ export class HouseLookoutPage extends Base {
     // A picture that fails to load leaves the initials showing.
     root.addEventListener("error", (event) => {
       const url = event.target.nodeName === "IMG" && event.target.closest(".av") ? event.target.getAttribute("src") : null;
+      const { picture } = event.target.dataset ?? {};
+      if (picture) this._guard.badPicture(picture);
       if (url) { this._ui.badPictures.set(url, Date.now()); this._draw(); }
     }, true);
   }
@@ -153,50 +186,25 @@ export class HouseLookoutPage extends Base {
     this._shape = `${shape} ${h < 690 && w >= 960 ? "short" : ""}`.trim();
     this._root.style.setProperty("--zoom", zoom.toFixed(4));
     this._root.style.setProperty("--high", `${Math.floor(h)}px`);
+    this._root.style.setProperty("--from", `${Math.max(0, Math.round(this.getBoundingClientRect().left))}px`);
     this._paint();
   }
 
   /* ----- The layout, live ----- */
 
-  _disconnect() {
-    this._link = null;
-    this._ready?.();
-    this._ready = null;
-    this._unsubscribe?.();
-    this._unsubscribe = null;
-  }
-
-  async _connect() {
-    this._disconnect();
-    clearTimeout(this._retry);
-    const connection = this._hass?.connection;
-    if (!connection) return;
-    const link = this._link = {};
-    const again = () => { this._ui.badPictures.clear(); this._connect(); this._tick(); };
-    connection.addEventListener("ready", again);
-    this._ready = () => connection.removeEventListener("ready", again);
-    const retry = () => {
-      if (this._link !== link) return;
-      this._tries = Math.min(5, (this._tries ?? 0) + 1);
-      clearTimeout(this._retry);
-      this._retry = setTimeout(() => this._connect(), 2000 * this._tries);
-    };
-    try {
-      const unsubscribe = await connection.subscribeMessage((data) => {
-        if (this._link !== link) return;
-        if (data) { this._tries = 0; this._receive(data); } else retry();
-      }, { type: `${DOMAIN}/subscribe` }, { resubscribe: false });
-      const stop = () => { try { Promise.resolve(unsubscribe()).catch(() => {}); } catch { /* It has already gone. */ } };
-      if (this._link === link) this._unsubscribe = stop;
-      else stop();
-    } catch {
-      retry();
-    }
+  _connect() {
+    this._house.open(this._hass?.connection);
+    this._guard.open();
   }
 
   _receive({ layout, revision, version, problems }) {
     const meter = this._layout?.slots.water_meter;
+    const first = !this._layout;
     this._layout = layout;
+    const tabs = shownTabs({ layout }).map(([key]) => key);
+    // With nothing chosen for the house pages, Lookout is all there is.
+    if (!tabs.includes(this._ui.tab)) this._ui.tab = tabs[0];
+    if (first && this._ui.tab === "map") this._openMap();
     this._watch = watched(this._hass, layout);
     this._ui.problems = problems ?? 0;
     const { editor } = this._ui;
@@ -205,13 +213,15 @@ export class HouseLookoutPage extends Base {
     if (this._map && this._mapPeople !== JSON.stringify(this._located())) { this._closeMap(); this._openMap(); }
     this._draw();
     this._fetch();
-    this._update(version);
+    this._version = version;
+    this._update();
   }
 
   /** The tablet stays open for weeks, so load new page code by itself after an update. */
-  _update(version) {
+  _update() {
+    const version = this._version;
     const mine = new URL(import.meta.url).pathname.split("/").at(-2);
-    if (!version || !/^[0-9a-f]{12}$/.test(mine) || version === mine || this._ui.editor) return;
+    if (!version || !/^[0-9a-f]{12}$/.test(mine) || version === mine || this._ui.editor || this._ui.setup || alarmStage(this._guard.view.data, this._guard.view) || this._guard.view.code) return;
     try {
       if (sessionStorage.getItem(DOMAIN) === version) return; // It was tried once already.
       sessionStorage.setItem(DOMAIN, version);
@@ -227,12 +237,14 @@ export class HouseLookoutPage extends Base {
     if (document.hidden) return;
     for (const [url, time] of this._ui.badPictures) if (Date.now() - time > PICTURE_RETRY) this._ui.badPictures.delete(url);
     if (this._layout) this._watch = watched(this._hass, this._layout);
+    this._guard.tick();
+    this._update();
     this._draw();
     this._fetch();
   }
 
   _shows(section) {
-    if (this._ui.editor || !this._layout) return false;
+    if (this._ui.editor || this._ui.setup || !this._layout) return false;
     return this._ui.tab === "energy" || (this._ui.tab === "home" && this._layout.sections.some((each) => each.key === section && each.visible));
   }
 
@@ -292,30 +304,55 @@ export class HouseLookoutPage extends Base {
 
   _context() {
     const hass = this._hass;
-    return { hass, layout: this._layout, ui: this._ui, now: Date.now(), zone: hass?.config?.time_zone ?? "Europe/London", admin: Boolean(hass?.user?.is_admin) };
+    return { hass, layout: this._layout, ui: this._ui, now: Date.now(), zone: hass?.config?.time_zone, admin: Boolean(hass?.user?.is_admin), guard: this._guard.view, server: this._guard.server, shape: this._shape, tab: this._ui.editor || this._ui.setup ? null : this._ui.tab };
   }
 
   _paint() {
     if (!this._body || !this._hass) return;
     this._ui.connected = this._hass.connected !== false;
+    useHome(this._hass, this._layout); // The alarm screens need the clock setting too, even with no house pages.
     const context = this._context();
-    const editing = this._ui.editor && context.admin;
-    const html = editing ? editView(context) : pageView(context);
-    const dark = this._layout ? isDark(this._hass, editing && this._ui.editor.draft ? this._ui.editor.draft.theme : this._layout.theme) : Boolean(this._hass.themes?.darkMode);
+    const { ui, guard } = context;
+    const editing = ui.editor && context.admin;
+    const stage = guard.data ? alarmStage(guard.data, guard) : null;
+    const camera = stage && stage !== "done" && alarmCamera(camerasOf(guard.data, this._hass), guard.data);
+    const alarm = safely(() => alarmView(context, camera ? bigPicture(camera, context) : ""), `<div class="alarm break_in" role="dialog" tabindex="-1"><div class="told"><h1>${esc(guard.data?.headline)}</h1><p>This screen couldn’t be shown. Use Lookout on your phone.</p></div></div>`);
+    const page = () => {
+      if (editing) return editView(context);
+      if (ui.setup && context.admin) return setupView(context);
+      if (ui.tab === "lookout") return lookoutPage(context);
+      if (this._layout || !guard.data) return pageView(context);
+      return `<div class="page">${top(context)}<main class="body"><div class="card fill" role="status"><p class="q">${esc(ui.waiting)}</p></div></main></div>`;
+    };
+    // An alarm covers the page, so there is no need to redraw what nobody can see.
+    const html = stage && this._page ? this._page : safely(page, BROKEN);
+    // At night a wall tablet stays dark, whatever the house pages use.
+    const night = guard.data?.tablet && guard.data.mode === "night";
+    const dark = night || (this._layout ? isDark(this._hass, editing && ui.editor.draft ? ui.editor.draft.theme : this._layout.theme) : Boolean(this._hass.themes?.darkMode));
     const look = `root ${this._shape ?? ""} ${dark ? "night" : ""}`.replace(/\s+/g, " ").trim();
     if (this._root.className !== look) this._root.className = look;
     this.style.background = dark ? "#0C1211" : "#EEF2F1";
-    for (const [target, key, markup] of [[this._body, "_page", html], [this._notices, "_said", notices(context)]]) {
+    for (const [target, key, markup] of [[this._body, "_page", html], [this._alarm, "_alert", alarm], [this._notices, "_said", notices(context) + asideView(context)]]) {
       if (this[key] === markup) continue;
       this[key] = markup;
       const template = document.createElement("template");
       template.innerHTML = markup;
       morph(target, template.content);
     }
+    const heard = announce(context);
+    if (this._spoken.textContent !== heard) this._spoken.textContent = heard;
+    if (stage !== this._stage) {
+      if (stage && !this._stage) this._before = this.shadowRoot.activeElement;
+      this._body.inert = Boolean(stage);
+      if (!stage) this._before?.focus?.();
+      else if (!this._alarm.contains(this.shadowRoot.activeElement)) this._alarm.firstElementChild?.focus();
+      this._stage = stage;
+    }
+    this._guard.painted(context, Boolean(stage));
     if (this._focus) {
       const wanted = this._focus;
       this._focus = null;
-      const target = this._body.querySelector(wanted);
+      const target = this._root.querySelector(wanted);
       (target?.disabled ? target.parentElement.querySelector("button:not(:disabled)") : target)?.focus();
     }
   }
@@ -329,21 +366,34 @@ export class HouseLookoutPage extends Base {
   /* ----- Taps ----- */
 
   _click(event) {
-    if (event.target.matches?.("[data-veil]")) { this._do_unpick(); return; }
+    if (event.target.matches?.("[data-veil]")) { this._unpick(); return; }
+    if (event.target.matches?.("[data-close-code]")) { this._guard.do_cancel_code(); return; }
+    if (event.target.closest?.("[data-hold]")) { this._guard.askSiren(event); return; }
     const target = event.target.closest?.("[data-do]");
     if (!target || target.disabled) return;
-    this[`_do_${target.dataset.do}`]?.(target.dataset);
+    const { do: name } = target.dataset;
+    if (name.startsWith("setup-")) setupActions[name]?.call(this, target.dataset, event);
+    else if (this[`_do_${name}`]) this[`_do_${name}`](target.dataset);
+    else this._guard[`do_${name}`]?.(target.dataset);
   }
 
   _key(event) {
-    const picking = this._ui.editor?.picker;
+    const picking = this._ui.editor?.picker ?? this._ui.setup?.picker;
     if (!picking) return;
-    if (event.key === "Escape") { event.stopPropagation(); this._do_unpick(); }
+    if (event.key === "Escape") { event.stopPropagation(); this._unpick(); }
     if (event.key !== "Tab") return;
     const stops = [...this._body.querySelectorAll(".picker :is(button,input)")];
     const at = stops.indexOf(this.shadowRoot.activeElement);
     const to = event.shiftKey ? (at <= 0 ? stops.length - 1 : -1) : at === stops.length - 1 ? 0 : -1;
     if (to >= 0) { event.preventDefault(); stops[to].focus(); }
+  }
+
+  _unpick() { if (this._ui.setup) setupActions["setup-unpick"].call(this, {}); else this._do_unpick(); }
+
+  _do_setup(_, event) {
+    this._closeMap();
+    setupActions.open.call(this, {}, event);
+    window.scrollTo?.(0, 0);
   }
 
   _do_sidebar() { this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true })); }
@@ -354,7 +404,8 @@ export class HouseLookoutPage extends Base {
     if (this._ui.tab === "map" && value !== "map") this._closeMap();
     const scroll = this._ui.tab !== value;
     this._set({ tab: value, ...(room ? { room } : {}) });
-    if (value === "map" && !this._map) this._openMap();
+    if (value === "map" && !this._map && this._layout) this._openMap();
+    this._guard.moved();
     if (scroll) { this._body.querySelector(".room")?.scrollTo(0, 0); window.scrollTo?.(0, 0); }
     this._fetch();
   }
@@ -453,7 +504,9 @@ export class HouseLookoutPage extends Base {
 
   /* ----- Sliders, boxes and lists ----- */
 
-  _input({ target }) {
+  _input(event) {
+    const { target } = event;
+    if (this._ui.setup) { setupActions.input.call(this, target.dataset, event); return; }
     const { slide, text, search } = target.dataset;
     if (slide) {
       target.held = true; // New readings must not move a slider that is being dragged.
@@ -474,7 +527,10 @@ export class HouseLookoutPage extends Base {
     } else if (search !== undefined) { this._ui.editor.picker.query = target.value; this._draw(); }
   }
 
-  _change({ target }) {
+  _change(event) {
+    const { target } = event;
+    if (this._ui.setup) { setupActions.change.call(this, target.dataset, event); return; }
+    if (target.dataset.day !== undefined) { target.held = !this._guard.pickDay(target.value); return; }
     const { slide, select, area, tick } = target.dataset;
     if (slide) {
       target.held = false;
@@ -520,7 +576,7 @@ export class HouseLookoutPage extends Base {
     this._mapPeople = JSON.stringify(people);
     this._set({ map: "loading" });
     try {
-      const helpers = await within(mapHelpers(), 15_000);
+      const helpers = await within(cardHelpers(), 15_000);
       if (this._mapTry !== attempt) return;
       const card = helpers.createCardElement({ type: "map", entities: people, auto_fit: true, theme_mode: this._root.classList.contains("night") ? "dark" : "light" });
       card.hass = this._hass;

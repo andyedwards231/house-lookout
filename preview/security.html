@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lookout preview (pretend data)</title>
+<style>body{margin:0}house-lookout-page{display:block;min-height:100vh}</style></head>
+<body>
+<script type="module">
+// To open it: python3 -m http.server 8765 --bind 127.0.0.1, run in this project's folder, then http://127.0.0.1:8765/preview/security.html
+// Options: ?scene=quiet|seen|lingering|urgent|hold|siren|off|away|problem|unfinished|practice|entry|warning|break_in|stopped
+// &dark &admin &tablet &nolive &nohouse &nosecurity &empty &twelve &at=home &lost. The pretend code is in fake-security.js.
+import { FakeSecurity, fakeCards } from "./fake-security.js";
+const q = new URLSearchParams(location.search);
+const home = new FakeSecurity({ name: q.get("scene") ?? "quiet", dark: q.has("dark"), admin: q.has("admin"), tablet: q.has("tablet"), house: !q.has("nohouse"), security: !q.has("nosecurity"), empty: q.has("empty"), twelve: q.has("twelve") });
+window.loadCardHelpers = fakeCards({ broken: q.has("nolive") });
+await import("../custom_components/house_lookout/frontend/panel.js");
+const page = document.createElement("house-lookout-page");
+Object.assign(window, { home, page });
+page._ui.tab = q.get("at") ?? "lookout";
+document.body.append(page);
+page.hass = home.hass;
+page._connect();
+home.show = () => { page.hass = home.hass; };
+if (q.has("lost")) setTimeout(() => { home.connected = false; home.show(); }, 800);
+</script></body></html>

@@ -10,19 +10,25 @@ const PATHS = {
   up: '<path d="m6 15 6-6 6 6"/>', down: '<path d="m6 9 6 6 6-6"/>', close: '<path d="M6 6l12 12M18 6 6 18"/>',
   home: '<path d="m3 11 9-8 9 8M5 10v10h5v-6h4v6h5V10"/>', rooms: '<path d="M4 20V4h10v16M14 8h6v12M2 20h20M10 12v.01"/>',
   energy: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>', map: '<path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.4"/>',
+  lookout: '<path d="M12 3 5 6v5c0 4.600 2.900 8.300 7 10 4.100-1.700 7-5.400 7-10V6l-7-3Z"/>',
 };
 export const icon = (name) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${PATHS[name]}</svg>`;
-export const TABS = [["home", "Home"], ["rooms", "Rooms"], ["energy", "Energy and water"], ["map", "Family map"]];
+export const TABS = [["home", "Home"], ["rooms", "Rooms"], ["energy", "Energy and water"], ["map", "Family map"], ["lookout", "Lookout"]];
 
 /* ---------- Top of every page ---------- */
 
-function top({ hass, layout, ui, now, zone, admin }) {
+/** The pages worth showing: one with nothing on it is left out, and Lookout always stays. */
+export const shownTabs = (context) => (context.layout ? TABS.filter(([key]) => key === "lookout" || !emptyTabs(context.layout).has(key)) : TABS);
+
+export function top(context) {
+  const { hass, layout, ui, now, zone, admin, guard } = context;
+  const mode = guard?.live && guard.data.tablet && guard.data.mode !== "off" ? `${guard.data.mode === "night" ? "Night" : "Away"} is on` : null;
   return `<header class="top">
     ${ui.menu ? `<button class="round menu" data-do="sidebar" aria-label="Open the sidebar">${icon("menu")}</button>` : ""}
-    <div class="clock" role="timer" aria-label="Time">${clock(now, zone)}</div>
-    <div class="today"><div class="date">${longDate(now, zone)}</div>${layout.slots.weather ? `<div class="q">${esc(weatherLine(stateOf(hass, layout.slots.weather)))}</div>` : ""}</div>
-    <nav class="seg" aria-label="Pages">${TABS.map(([key, name]) => `<button data-do="tab" data-value="${key}" aria-pressed="${key === ui.tab}">${icon(key)}<span>${name}</span></button>`).join("")}</nav>
-    ${admin ? `<button class="round" data-do="edit" aria-label="Edit the house pages${ui.problems ? `, ${ui.problems} to fix` : ""}">${icon("edit")}${ui.problems ? '<i class="badge"></i>' : ""}</button>` : ""}
+    <div class="clock" role="timer" aria-label="Time">${clock(now, zone).replace(/(?<=\d)[^\d:.]+$/, (half) => `<small>${half}</small>`)}</div>
+    <div class="today"><div class="date">${longDate(now, zone)}</div>${mode ? `<div class="q">${mode}</div>` : layout?.slots.weather ? `<div class="q">${esc(weatherLine(stateOf(hass, layout.slots.weather)))}</div>` : ""}</div>
+    <nav class="seg" aria-label="Pages">${shownTabs(context).map(([key, name]) => `<button data-do="tab" data-value="${key}" aria-pressed="${key === ui.tab}">${icon(key)}<span>${name}</span></button>`).join("")}</nav>
+    ${admin && layout ? `<button class="round" data-do="edit" aria-label="Edit the house pages${ui.problems ? `, ${ui.problems} to fix` : ""}">${icon("edit")}${ui.problems ? '<i class="badge"></i>' : ""}</button>` : ""}
   </header>`;
 }
 
