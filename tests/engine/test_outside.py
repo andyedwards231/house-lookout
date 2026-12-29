@@ -76,7 +76,7 @@ def test_staying_goes_through_both_alerts_once(night):
     assert night.steps[-1] == "over"
     assert night.all(LightRestore) and night.all(Clear)
     left = [r for r in night.all(Record) if r.key == "left"]
-    assert left[0].params == {"seconds": 1000}
+    assert left[0].params == {"seconds": 1000, "person": True}
     assert night.level == "quiet"
     assert not night.sirens
 
@@ -310,7 +310,21 @@ def test_holds_and_the_car(night):
             home.open("front")
         home.press(Press.FINE)
         home.open("car")
-        assert not home.tells, hold
+        assert "car_opened" not in home.tells, hold
+        assert home.records[-1] == "opened"
+
+
+def test_alerts_on_ends_a_hold_now(night):
+    assert night.press(Press.ALERTS_ON) == []
+    night.press(Press.GOING_OUT)
+    night.see("drive")
+    night.wait(100)
+    night.press(Press.ALERTS_ON)
+    start = night.t
+    assert night.view["hold_until"] is None and night.records[-1] == "alerts_on"
+    night.open("car")
+    night.wait(30)
+    assert night.times(Tell) == [start, start + 30], "the count starts from zero"
 
 
 # Hand siren

@@ -15,11 +15,12 @@ CAR = Area("k3", "Sam’s car", Kind.CAR)
 # Part 2 and part 6 of the contract.
 TELL = (
     "lingering still_there car_opened entry door_no_code left_open one_sign warning break_in fault "
-    "restarted_during quieter everyone_out welcome_home car_unlocked practice_over low_battery"
+    "went_out more_inside pet_or_person restarted_during quieter everyone_out welcome_home car_unlocked practice_over low_battery"
 ).split()
 RECORD = (
     "seen left went_out welcome moving_inside would_sirens sirens_timed_out mode fault_over "
-    "restarted break_in fault hand_siren"
+    "restarted break_in fault hand_siren opened alerts_on stop all_ok sound_again its_me fine "
+    "going_out stop_hand_siren"
 ).split()
 
 
@@ -164,6 +165,28 @@ def test_no_door_is_mentioned_when_there_was_none():
         wording.headline(Level.ENTRY, Mode.NIGHT, HALL)[1],
     ):
         assert "door" not in text
+
+
+def test_a_warning_after_a_door_says_so():
+    """More than one sensor hasn't noticed anything then."""
+    params = {"seconds": 30, "name": "Back door", "after_door": True}
+    words = wording.message("warning", params)
+    assert words.title == "Back door opened, and no code"
+    assert words.speech == (
+        "A door was opened and nobody put in the code. If it's you, put it in within 30 seconds."
+    )
+    assert "sensor" not in words.message + wording.history("warning", params)
+    assert "sensor" in wording.message("warning", {**params, "after_door": False}).message
+
+
+def test_leaving_and_other_openings():
+    params = {"name": "Boot"}
+    assert wording.history("went_out", params, CAR) == (
+        "Sam’s car was opened as someone was leaving"
+    )
+    assert wording.history("opened", params, CAR) == "Boot opened"
+    assert wording.message("went_out", {"name": "Back door"}).title == "Back door opened"
+    assert not wording.message("went_out").speech and not wording.message("pet_or_person").speech
 
 
 def test_headlines():

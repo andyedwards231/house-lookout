@@ -1,8 +1,8 @@
 """A pretend month of ordinary life in two homes, and then the break-ins.
 
 Terrace: two people, no trackers, nothing upstairs, no pets. Night is turned on by hand.
-Villa: sensors upstairs, trackers, a car, a cat and a robot vacuum. Night comes on at 22:30
-whoever is still downstairs, and Away comes on by itself when they forget.
+Villa: sensors upstairs, trackers on phones and the car, and maybe a cat and a robot vacuum.
+Night comes on at 22:30 whoever is still downstairs, and Away by itself when they forget.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from collections import Counter
 import pytest
 from lookout_rules.types import (
     Arrived,
+    CarHome,
     Device,
     Mode,
     Opened,
@@ -35,8 +36,11 @@ DAYS = 30
 
 
 class Life(Home):
-    def __init__(self, villa: bool, seed: int, **config) -> None:
+    def __init__(self, villa: bool, seed: int, pets: bool = False, **config) -> None:
         self.villa = villa
+        self.has_pets = pets
+        self.ignores = 0.0  # How many spoken countdowns at Night nobody answers.
+        self.no_phone = False  # At Night they go downstairs without it.
         self.rng = random.Random(seed)
         self.queue: list = []
         self.order = 0
@@ -44,15 +48,20 @@ class Life(Home):
         self.raw: dict[str, bool] = {}
         self.blocked: set[str] = set()  # On when it came back: counts after its next off.
         self.someone_in = True
-        super().__init__(has_upstairs=villa, movers=villa, **config)
+        super().__init__(has_upstairs=villa, movers=pets, **config)
 
     def _add(self, actions) -> list:
         self.log += [(self.t, action) for action in actions]
         for action in actions:
             if isinstance(action, Tell) and action.key in ("entry", "warning"):
-                if self.someone_in:
+                if self.someone_in and self.answers(action):
                     self.at(self.t + self.rng.uniform(6, 28), self.code)
         return actions
+
+    def answers(self, tell: Tell) -> bool:
+        if tell.mode is not NIGHT:
+            return True
+        return not self.no_phone and (not self.ignores or self.rng.random() >= self.ignores)
 
     # The part Home Assistant plays
 
@@ -130,6 +139,11 @@ class Life(Home):
         if self.t >= self.up_at:
             self.send(Arrived("Alex"))
 
+    def car_home(self, home: bool) -> None:
+        self.send(CarHome("car", home))
+        if home:
+            self.arrive()
+
     def walk(self, t: float, person: bool | None = None) -> None:
         """Through the hall and the lounge, and back."""
         person = self.rng.random() < 0.7 if person is None else person
@@ -150,7 +164,7 @@ class Life(Home):
     def one_day(self, day: float) -> None:
         rng = self.rng
         self.outside(day)
-        if self.villa:
+        if self.has_pets:
             self.pets(day)
 
         # Getting up. One day in seven somebody is downstairs before Night is off.
@@ -211,6 +225,7 @@ class Life(Home):
         self.at(out + 10, self.set_in, False)
         if self.villa:
             self.door(out + 20, "car", 40)
+            self.at(out + rng.uniform(60, 400), self.car_home, False)
         if forgot:
             self.at(out + 300, self.turn, AWAY, True)
 
@@ -219,7 +234,8 @@ class Life(Home):
         if tracker:  # Some phones know early, some late.
             self.at(back + rng.uniform(-240, 90), self.arrive)
         self.sees(back - 40, "drive", rng.uniform(10, 45), True)
-        if tracker:
+        if self.villa:  # The car is sometimes slow to say where it is, too.
+            self.at(back - 20 + rng.uniform(-120, 60), self.car_home, True)
             self.door(back - 20, "car", 15)
         self.at(back - 1, self.set_in, True)
         self.door(back, "front", rng.uniform(4, 60))

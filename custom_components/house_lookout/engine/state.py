@@ -29,6 +29,7 @@ class Track:
     off: When | None = None  # Since when nobody is seen.
     person_off: When | None = None  # Since when no person is seen, and the count then.
     person_count: float = 0.0
+    person: bool = False  # A person was seen at some time, not only movement.
     fired: int = 0  # 0, then 1 after the first alert and 2 after the second.
     quiet: bool = False
 
@@ -47,7 +48,12 @@ class Inner:
     door: bool = False
     arrived: bool = False  # Someone has just come home, so it never ends in sirens.
     trap: bool = False  # A door opened with no code: movement inside is a break-in.
-    seen: list[str] = field(default_factory=list)  # Inside devices since the door opened.
+    roused: bool = False  # Movement upstairs since the door opened.
+    one_sign: bool = False
+    more: bool = False  # One more device since a resident got up. They may sound the sirens.
+    seen: list[str] = field(default_factory=list)  # Inside devices that saw it.
+    moved_area: str | None = None  # Where someone was last seen inside, and by what.
+    moved_device: str | None = None
     areas: list[str] = field(default_factory=list)  # Worth pictures.
     shot: When | None = None  # The next picture.
     shots_left: int = 0
@@ -95,6 +101,8 @@ class State:
     # Inside.
     inside: str = "off"
     inside_since: When = 0.0
+    watch_from: When | None = None  # Away: when inside starts being watched.
+    pet_told: bool = False  # Since the mode was turned on.
     moved: When | None = None  # In an area watched now.
     moved_anywhere: When | None = None
     upstairs: list[str] = field(default_factory=list)

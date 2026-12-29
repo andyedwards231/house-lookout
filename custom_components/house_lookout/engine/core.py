@@ -42,7 +42,8 @@ from .types import (
     Upstairs,
 )
 
-AWAY_WAIT = 60  # Inside isn't watched until this long after Away is turned on.
+LEAVING_SECONDS = 120  # After Away is turned on by hand. Inside isn't watched until then.
+AWAY_WAIT = 60  # The same when nobody was there to leave, and after a restart.
 INDOORS_SECONDS = 60  # A door opened this soon after movement indoors was opened from indoors.
 HAND_SIREN_SECONDS = 60
 CAR_SECONDS = 300
@@ -270,9 +271,11 @@ class Engine:
                 and not self._counting()
             ):
                 self._tell("left_open", Level.QUIET, area.id, devices=list(s.open[area.id]))
-        if mode is Mode.AWAY and not automatic:
-            s.leaving_until = s.now + AWAY_WAIT
+        if mode is Mode.AWAY:
+            s.watch_from = s.now + (AWAY_WAIT if automatic else LEAVING_SECONDS)
+            s.leaving_until = None if automatic else s.watch_from
         s.signs = {}
+        s.pet_told = False
         s.gone_up = bool(s.upstairs)
         s.inside = "waiting" if self._inside_areas() else "off"
         s.inside_since = s.now
@@ -312,6 +315,8 @@ class Engine:
             track.at = s.now
         if event.on:
             devices[event.device] = On(event.person)
+            if track is not None and event.person:
+                track.person = True
         else:
             del devices[event.device]
         s.changed[area.id] = s.now
@@ -353,12 +358,13 @@ class Engine:
         s = self._s
         if s.outside is None:
             s.outside = self._new_incident()
-        track = Track(started=s.now, at=s.now)
+        person = self._speed(area) == 1.0
+        track = Track(started=s.now, at=s.now, person=person)
         self._take_count(track)
         s.tracks[area] = track
         self._do(LightOn(area))
         self._do(Snapshot(area, s.outside))
-        self._record("seen", Level.SEEN, area, s.outside)
+        self._record("seen", Level.SEEN, area, s.outside, {"person": person})
         self._do(Step("seen", area))
 
     def _take_count(self, track: Track) -> None:
@@ -407,7 +413,7 @@ class Engine:
         buttons = (Press.FINE, Press.HAND_SIREN) if area.hand_siren else (Press.FINE,)
         night = s.mode is Mode.NIGHT
         level = self._track_level(track)
-        seconds = round(s.now - track.started)
+        params = {"seconds": max(1, round(s.now - track.started)), "person": track.person}
         if second:
             loud = not track.quiet
             self._tell(
@@ -419,7 +425,7 @@ class Engine:
                 backup=loud,
                 speak=loud and night,
                 buttons=buttons,
-                seconds=seconds,
+                **params,
             )
             if loud:
                 self._do(LightFlash(area_id))
@@ -431,10 +437,10 @@ class Engine:
                 s.outside,
                 speak=night and not track.quiet,
                 buttons=buttons,
-                seconds=seconds,
+                **params,
             )
         key = "still_there" if second else "lingering"
-        self._record(key, level, area_id, s.outside, {"seconds": seconds})
+        self._record(key, level, area_id, s.outside, params)
         self._do(Snapshot(area_id, s.outside))
         self._do(Step("second" if second else "first", area_id))
 
@@ -448,9 +454,9 @@ class Engine:
         track = s.tracks.pop(area)
         self._do(LightRestore(area))
         if left:
-            stayed = round((track.off or s.now) - track.started)
-            level = self._track_level(track)
-            self._record("left", level, area, s.outside, {"seconds": stayed})
+            stayed = max(1, round((track.off or s.now) - track.started))
+            params = {"seconds": stayed, "person": track.person}
+            self._record("left", self._track_level(track), area, s.outside, params)
         if not s.tracks:
             self._clear(s.outside)
             s.outside = None
@@ -460,7 +466,8 @@ class Engine:
         track = self._s.tracks.get(area)
         if track is not None and not track.quiet:
             track.quiet = True
-            self._record("quieter", self._track_level(track), area, self._s.outside)
+            params = {"person": track.person}
+            self._record("quieter", self._track_level(track), area, self._s.outside, params)
 
     # ---------- Hold ----------
 
@@ -486,16 +493,19 @@ class Engine:
 
     def _from_indoors(self) -> bool:
         s = self._s
-        if s.leaving_until is not None and s.now < s.leaving_until:
-            return True  # Away was turned on by hand, and they're on their way out.
         if s.mode is not Mode.NIGHT or s.inside == "watching":
-            return False
-        for area in self._config.areas:
-            if area.kind is Kind.INSIDE and s.seen.get(area.id):
-                return True
-        # A bedroom sensor can stay on all night, so upstairs only a change is movement.
-        moved = [when for when in (s.moved_anywhere, s.upstairs_moved) if when is not None]
-        return bool(moved) and s.now - max(moved) <= INDOORS_SECONDS
+            return self._leaving()
+        inside = [area for area in self._config.areas if area.kind is Kind.INSIDE]
+        if any(s.seen.get(area.id) for area in inside):
+            return True
+        # Upstairs isn't the door, so it's only a guess for a home with nothing better.
+        moved = s.moved_anywhere if inside else s.upstairs_moved
+        return moved is not None and s.now - moved <= INDOORS_SECONDS
+
+    def _leaving(self) -> bool:
+        """Away was turned on by hand just now, and they're on their way out."""
+        until = self._s.leaving_until
+        return until is not None and self._s.now < until
 
     # ---------- Doors and cars ----------
 
@@ -518,8 +528,7 @@ class Engine:
         if not known:
             devices.append(event.device)
         if not self._watched(area):
-            key = "car_opened" if area.kind is Kind.CAR else "opened"
-            self._only_record(key, area.id, event.device)
+            self._only_record("opened", area.id, event.device)
         elif area.kind is Kind.CAR:
             self._car_opened(area, event.device)
         elif area.kind is Kind.WAY_IN:
@@ -529,9 +538,13 @@ class Engine:
 
     def _car_opened(self, area: Area, device: str) -> None:
         s = self._s
+        if self._leaving():
+            self._record("went_out", area=area.id, params={"device": device})
+            self._hold(car=True)
+            return
         held = s.car_hold_until is not None and s.now < s.car_hold_until
         if held or area.id in s.car_away or area.id in s.cars:
-            self._record("car_opened", area=area.id, params={"device": device})
+            self._record("opened", area=area.id, params={"device": device})
             return
         incident = self._new_incident()
         s.cars[area.id] = s.now
@@ -566,9 +579,13 @@ class Engine:
             return
         if self._from_indoors():
             self._record("went_out", area=area.id, params={"device": device})
+            if s.mode is Mode.NIGHT:
+                self._tell("went_out", Level.QUIET, area.id, device=device)
             self._hold(car=True)
             return
         inner = self._need_inner(area.id, device)
+        inner.roused = inner.roused and inner.door
+        inner.moved_area = inner.moved_device = None
         inner.door = True
         inner.arrived = False
         inner.seen = [d for a in self._inside_areas() for d in s.seen.get(a.id, {})]
@@ -584,6 +601,7 @@ class Engine:
             speak=True,
             buttons=(Press.ITS_ME,),
             seconds=inner.seconds,
+            device=inner.device,
         )
         self._do(Snapshot(inner.area, inner.incident))
         self._record("entry", Level.ENTRY, inner.area, inner.incident, {"device": inner.device})
@@ -605,13 +623,18 @@ class Engine:
                 s.signs[event.device].at = s.now  # It was seen until now.
             return
         inner = s.inner
-        if inner is not None and inner.trap:
-            self._break_in(area.id, event.device)
-            return
-        if inner is not None and inner.level in SERIOUS:
+        if inner is not None and (inner.trap or inner.level in SERIOUS):
             if event.device not in inner.seen:
                 inner.seen.append(event.device)
+            inner.moved_area = area.id
+            inner.moved_device = event.device
             self._add_area(area.id)
+            if inner.trap:
+                self._door_unexplained(inner)
+                return
+        elif self._more(event):
+            self._more_inside(area.id, event.device)
+            return
         elif s.inside == "watching" and not (self._just_arrived() and s.arrival_asked):
             self._sign(area.id, event)
             return
@@ -622,21 +645,26 @@ class Engine:
     def _sign(self, area: str, event: Seen) -> None:
         """Movement inside with nothing to explain it."""
         s = self._s
-        sure = event.person or not self._config.movers
+        sure = self._sure(event)
         confirmed = self._config.signs == 1 and sure
         for device, sign in s.signs.items():
             recent = s.now - sign.at <= self._config.pair_seconds
             if device != event.device and recent and (sure or sign.person):
                 confirmed = True
         s.signs[event.device] = Sign(s.now, event.person)
+        if not sure and not confirmed:
+            self._pet_or_person(area, event.device)
+            return
         inner = self._need_inner(area, event.device)
-        self._add_area(area)
         params = {"device": event.device}
         if confirmed:
             self._confirmed(inner)
             return
         inner.level = Level.URGENT
         inner.ends = s.now + ONE_SIGN_SECONDS
+        inner.one_sign = True
+        if event.device not in inner.seen:
+            inner.seen.append(event.device)
         if s.one_sign_at is not None and s.now - s.one_sign_at < ONE_SIGN_SECONDS:
             self._record("moving_inside", Level.URGENT, area, inner.incident, params)
             return
@@ -646,10 +674,58 @@ class Engine:
         self._do(Snapshot(area, inner.incident))
         self._record("one_sign", Level.URGENT, area, inner.incident, params)
 
+    def _sure(self, event: Seen) -> bool:
+        """Whether this can't be a pet or a robot vacuum."""
+        return event.person or not self._config.movers
+
+    def _pet_or_person(self, area: str, device: str) -> None:
+        s = self._s
+        params = {"device": device}
+        if s.pet_told:
+            self._record("moving_inside", area=area, params=params)
+            return
+        s.pet_told = True
+        incident = self._new_incident()
+        self._tell("pet_or_person", Level.QUIET, area, incident)
+        self._do(Snapshot(area, incident))
+        self._record("pet_or_person", area=area, incident=incident, params=params)
+
+    def _more(self, event: Seen) -> bool:
+        """After one sign a resident got up. Is this another device?"""
+        s = self._s
+        inner = s.inner
+        if inner is None or not inner.one_sign or inner.more or s.inside != "let_off":
+            return False
+        beside = s.now - (s.one_sign_at or 0) <= self._config.pair_seconds
+        return event.device not in inner.seen and (self._sure(event) or beside)
+
+    def _more_inside(self, area: str, device: str) -> None:
+        """It may be the resident, so it's for them to say."""
+        s = self._s
+        inner = self._need_inner(area, device)
+        inner.more = True
+        inner.ends = s.now + ONE_SIGN_SECONDS
+        self._tell(
+            "more_inside",
+            Level.URGENT,
+            area,
+            inner.incident,
+            urgent=True,
+            speak=s.mode is Mode.NIGHT,
+            buttons=(Press.ITS_ME, Press.SOUND_AGAIN),
+        )
+        self._do(Snapshot(area, inner.incident))
+        self._record("more_inside", Level.URGENT, area, inner.incident, {"device": device})
+
     def _confirmed(self, inner: Inner) -> None:
         if self._just_arrived():
             self._ask_arrival(inner)
             return
+        self._warn(inner)
+
+    def _warn(self, inner: Inner, door: bool = False) -> None:
+        """The last chance to say it's them before the sirens."""
+        inner.trap = False
         self._count_down(inner, Level.WARNING, self._config.warning_seconds)
         self._tell(
             "warning",
@@ -660,8 +736,11 @@ class Engine:
             speak=True,
             buttons=(Press.ITS_ME,),
             seconds=inner.seconds,
+            device=inner.device,
+            after_door=door,
         )
-        self._record("warning", Level.WARNING, inner.area, inner.incident)
+        params = {"device": inner.device, "after_door": door}
+        self._record("warning", Level.WARNING, inner.area, inner.incident, params)
 
     def _just_arrived(self) -> bool:
         s = self._s
@@ -678,7 +757,7 @@ class Engine:
         s.arrival_asked = False
         self._hold(car=True)
         # A phone is often slow to say it's home. The warning may be about its owner.
-        if s.inner is not None and s.inner.level is Level.WARNING:
+        if s.inner is not None and s.inner.level is Level.WARNING and not s.inner.door:
             self._ask_arrival(s.inner)
 
     def _upstairs(self, event: Upstairs) -> None:
@@ -691,6 +770,8 @@ class Engine:
             return
         s.upstairs.append(event.device)
         s.gone_up = True
+        if s.inner is not None:
+            s.inner.roused = True
         if s.mode is Mode.NIGHT and s.inside == "watching":
             self._let_off()
 
@@ -706,7 +787,7 @@ class Engine:
         if s.inside not in ("waiting", "let_off"):
             return None
         if s.mode is Mode.AWAY:
-            return s.inside_since + AWAY_WAIT
+            return s.watch_from or s.inside_since
         if any(s.seen.get(area.id) for area in self._inside_areas()):
             return None
         if s.inside == "waiting" and self._config.has_upstairs and not s.gone_up:
@@ -745,23 +826,35 @@ class Engine:
     def _stage_ends(self) -> None:
         inner = self._s.inner
         if inner.level is Level.WARNING:
-            self._break_in(inner.area, inner.device)
+            self._break_in(inner.moved_area or inner.area, inner.moved_device or inner.device)
         elif inner.level is not Level.ENTRY:
             self._end_inner()
         elif not inner.arrived and (inner.seen or self._config.signs == 1):
-            self._break_in(inner.area, inner.device)
+            self._door_unexplained(inner)
         else:
             inner.level = Level.URGENT
             inner.ends = self._s.now + TRAP_SECONDS
             inner.trap = not inner.arrived
-            self._tell("door_no_code", Level.URGENT, inner.area, inner.incident, urgent=True)
-            self._record("door_no_code", Level.URGENT, inner.area, inner.incident)
+            params = {"device": inner.device}
+            self._tell(
+                "door_no_code", Level.URGENT, inner.area, inner.incident, urgent=True, **params
+            )
+            self._record("door_no_code", Level.URGENT, inner.area, inner.incident, params)
+
+    def _door_unexplained(self, inner: Inner) -> None:
+        """No code, and now it's more than a door. At Night it may be a resident looking."""
+        about = inner.roused or not self._config.has_upstairs
+        if self._s.mode is Mode.NIGHT and about:
+            self._warn(inner, door=True)
+        else:
+            self._break_in(inner.moved_area or inner.area, inner.moved_device or inner.device)
 
     def _break_in(self, area: str, device: str) -> None:
         s = self._s
         inner = self._need_inner(area, device)
         inner.level = Level.BREAK_IN
         inner.started = s.now
+        inner.more = False
         inner.ends = None
         until = s.now + self._config.siren_seconds
         practice = self._practice()
@@ -777,6 +870,7 @@ class Engine:
             backup=True,
             speak=True,
             buttons=(Press.STOP,),
+            sirens=BREAK_IN_SIRENS in s.sirens,
         )
         inner.shots_left = SHOTS
         self._shoot()
@@ -856,8 +950,14 @@ class Engine:
             case Press.STOP:
                 self._stop(event.by)
             case Press.ALL_OK if level in (Level.BREAK_IN, Level.CHECKING):
+                inner = s.inner
+                self._record("all_ok", level, inner.area, inner.incident, {"by": event.by})
                 self._set_mode(Mode.OFF, event.by)
-            case Press.SOUND_AGAIN if level in (Level.BREAK_IN, Level.CHECKING):
+            case Press.ALERTS_ON if s.hold_until is not None:
+                self._record("alerts_on", params={"by": event.by})
+                s.car_hold_until = None
+                self._hold_ends()
+            case Press.SOUND_AGAIN if self._can_sound():
                 self._sound_again(event.by)
             case Press.HAND_SIREN:
                 self._hand_siren(event)
@@ -865,6 +965,7 @@ class Engine:
                 hand = [area for area in s.sirens if area and event.area in (None, area)]
                 if hand:
                     self._sirens_end(hand, timed_out=False)
+                    self._record("stop_hand_siren", area=hand[0], params={"by": event.by})
 
     def _its_me(self, by: str) -> None:
         s = self._s
@@ -873,7 +974,9 @@ class Engine:
             return
         if inner.level is Level.BREAK_IN:  # The code was right, but a moment too late.
             self._stop(by)
-        elif inner.door or inner.arrived or s.mode is Mode.AWAY:
+        elif s.mode is Mode.AWAY or (
+            inner.level is not Level.WARNING and (inner.door or inner.arrived)
+        ):
             self._record("welcome", inner.level, inner.area, inner.incident, {"by": by})
             self._set_mode(Mode.OFF, by)
         else:
@@ -884,21 +987,30 @@ class Engine:
     def _stop(self, by: str) -> None:
         s = self._s
         inner = s.inner
+        params = {"by": by}
+        sounding = bool(s.sirens)
         self._do(SirenOff())
         s.sirens = {}
         if inner is not None and inner.level is Level.BREAK_IN:
             inner.level = Level.CHECKING
             inner.ends = s.now + CHECKING_SECONDS
             inner.shot = None
-            self._record("stopped", Level.CHECKING, inner.area, inner.incident, {"by": by})
+            self._record("stop", Level.CHECKING, inner.area, inner.incident, params)
+        elif sounding:
+            self._record("stop", params=params)
+
+    def _can_sound(self) -> bool:
+        inner = self._s.inner
+        if inner is None or not self._config.sounders:
+            return False
+        return inner.more or inner.level in (Level.BREAK_IN, Level.CHECKING)
 
     def _sound_again(self, by: str) -> None:
         s = self._s
         inner = s.inner
-        if not self._config.sounders:
-            return
         inner.level = Level.BREAK_IN
         inner.ends = None
+        inner.more = False
         s.last_seen = s.now
         until = s.now + self._config.siren_seconds
         s.sirens[BREAK_IN_SIRENS] = Siren(s.now, until)
@@ -922,7 +1034,7 @@ class Engine:
 
     def _device(self, event: Device) -> None:
         s = self._s
-        params = {"name": event.name, "device": event.device}
+        params = {"name": event.name}
         known = event.device in s.failed
         if event.device in s.failed_before:
             s.failed_before.remove(event.device)
@@ -987,6 +1099,7 @@ class Engine:
         s.failed_before = list(s.failed)
         s.recheck = [device for doors in s.open.values() for device in doors]
         s.inside_since = now
+        s.watch_from = now + AWAY_WAIT
         s.leaving_until = None
         if s.mode is Mode.AWAY and s.inside != "off":
             s.inside = "waiting"
@@ -1026,6 +1139,7 @@ class Engine:
         elif s.inside == "off":
             s.inside = "waiting"
             s.inside_since = s.now
+            s.watch_from = s.now
 
     # ---------- Small helpers ----------
 
@@ -1134,6 +1248,7 @@ class Engine:
             "count": count,
             "first": first,
             "second": second,
+            "can_sound": self._can_sound(),
             "times": list(s.log.get(incident, [])),
         }
 

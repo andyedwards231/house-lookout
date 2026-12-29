@@ -192,14 +192,14 @@ def test_restart_mid_countdown(kind, down):
 
 def test_still_caught_just_after_a_restart():
     for mode in (NIGHT, AWAY):
-        home = Home(mode)
+        home = Home(mode, has_upstairs=True)
         home.restart(90)
         home.wait(61)
         home.blip("hall")
         home.blip("lounge")
         home.wait(30)
         assert home.level == "break_in" and len(home.all(SirenOn)) == 1
-        home = Home(mode)
+        home = Home(mode, has_upstairs=True)
         home.restart(90)
         home.open("back")
         home.see("hall")
