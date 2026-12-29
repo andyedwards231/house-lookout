@@ -1,8 +1,8 @@
 """A pretend month of ordinary life in two homes, and then the break-ins.
 
 Terrace: two people, no trackers, nothing upstairs, no pets. Night is turned on by hand.
-Villa: sensors upstairs, trackers, a car, a cat and a robot vacuum. Night comes on at 22:30
-whoever is still downstairs, and Away comes on by itself when they forget.
+Villa: sensors upstairs, trackers on phones and the car, and maybe a cat and a robot vacuum.
+Night comes on at 22:30 whoever is still downstairs, and Away by itself when they forget.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from collections import Counter
 import pytest
 from lookout_rules.types import (
     Arrived,
+    CarHome,
     Device,
     Mode,
     Opened,
@@ -31,12 +32,16 @@ from pretend import AREAS, T0, Home
 NIGHT, AWAY, OFF = Mode.NIGHT, Mode.AWAY, Mode.OFF
 MINUTE, HOUR, DAY = 60, 3600, 86400
 SEEDS = range(6)
+MONTHS = 20
 DAYS = 30
 
 
 class Life(Home):
-    def __init__(self, villa: bool, seed: int, **config) -> None:
+    def __init__(self, villa: bool, seed: int, pets: bool = False, **config) -> None:
         self.villa = villa
+        self.has_pets = pets
+        self.ignores = 0.0  # How many spoken countdowns at Night nobody answers.
+        self.no_phone = False  # At Night they go downstairs without it.
         self.rng = random.Random(seed)
         self.queue: list = []
         self.order = 0
@@ -44,15 +49,20 @@ class Life(Home):
         self.raw: dict[str, bool] = {}
         self.blocked: set[str] = set()  # On when it came back: counts after its next off.
         self.someone_in = True
-        super().__init__(has_upstairs=villa, movers=villa, **config)
+        super().__init__(has_upstairs=villa, movers=pets, **config)
 
     def _add(self, actions) -> list:
         self.log += [(self.t, action) for action in actions]
         for action in actions:
             if isinstance(action, Tell) and action.key in ("entry", "warning"):
-                if self.someone_in:
+                if self.someone_in and self.answers(action):
                     self.at(self.t + self.rng.uniform(6, 28), self.code)
         return actions
+
+    def answers(self, tell: Tell) -> bool:
+        if tell.mode is not NIGHT:
+            return True
+        return not self.no_phone and (not self.ignores or self.rng.random() >= self.ignores)
 
     # The part Home Assistant plays
 
@@ -130,6 +140,11 @@ class Life(Home):
         if self.t >= self.up_at:
             self.send(Arrived("Alex"))
 
+    def car_home(self, home: bool) -> None:
+        self.send(CarHome("car", home))
+        if home:
+            self.arrive()
+
     def walk(self, t: float, person: bool | None = None) -> None:
         """Through the hall and the lounge, and back."""
         person = self.rng.random() < 0.7 if person is None else person
@@ -150,7 +165,7 @@ class Life(Home):
     def one_day(self, day: float) -> None:
         rng = self.rng
         self.outside(day)
-        if self.villa:
+        if self.has_pets:
             self.pets(day)
 
         # Getting up. One day in seven somebody is downstairs before Night is off.
@@ -183,6 +198,8 @@ class Life(Home):
             t += rng.uniform(30, 1000)
         if rng.random() < 0.4:  # The bins: out for a minute or two, then back in.
             self.walk(bed - 400)
+            if rng.random() < 0.3:  # Someone else is already upstairs.
+                self.landing(bed - 400 + rng.uniform(0, 160))
             self.door(bed - 370, "back")
             self.sees(bed - 368, "garden", rng.uniform(20, 100), True)
             self.door(bed - 250, "back")
@@ -211,6 +228,7 @@ class Life(Home):
         self.at(out + 10, self.set_in, False)
         if self.villa:
             self.door(out + 20, "car", 40)
+            self.at(out + rng.uniform(60, 400), self.car_home, False)
         if forgot:
             self.at(out + 300, self.turn, AWAY, True)
 
@@ -219,7 +237,8 @@ class Life(Home):
         if tracker:  # Some phones know early, some late.
             self.at(back + rng.uniform(-240, 90), self.arrive)
         self.sees(back - 40, "drive", rng.uniform(10, 45), True)
-        if tracker:
+        if self.villa:  # The car is sometimes slow to say where it is, too.
+            self.at(back - 20 + rng.uniform(-120, 60), self.car_home, True)
             self.door(back - 20, "car", 15)
         self.at(back - 1, self.set_in, True)
         self.door(back, "front", rng.uniform(4, 60))
@@ -254,30 +273,55 @@ class Life(Home):
             t += rng.uniform(20, 60)
 
 
-def month(villa: bool, seed: int) -> Life:
-    life = Life(villa, seed)
+def month(villa: bool, seed: int, pets: bool = False, ignores: float = 0, no_phone=False) -> Life:
+    life = Life(villa, seed, pets)
+    life.ignores = ignores
+    life.no_phone = no_phone
     life.live(DAYS)
     life.run(DAYS * DAY)
     return life
 
 
-@pytest.mark.parametrize("villa", [False, True], ids=["terrace", "villa"])
-def test_ordinary_life_never_sounds_a_siren(villa):
+HOMES = {"villa": (True, False), "villa with pets": (True, True), "terrace": (False, False)}
+
+
+@pytest.mark.parametrize("home", HOMES)
+def test_ordinary_life_never_sounds_a_siren(home):
+    villa, pets = HOMES[home]
     urgent: Counter = Counter()
-    ordinary: Counter = Counter()
-    aloud = 0
-    for seed in SEEDS:
-        life = month(villa, seed)
+    quiet: Counter = Counter()
+    for seed in range(MONTHS):
+        life = month(villa, seed, pets)
         assert not life.all(SirenOn), sequence(life)
         tells = life.all(Tell)
-        assert {"entry", "one_sign", "lingering"} <= {tell.key for tell in tells}
+        assert {"entry", "lingering"} <= {tell.key for tell in tells}
         urgent.update(tell.key for tell in tells if tell.urgent)
-        ordinary.update(tell.key for tell in tells if not tell.urgent)
-        aloud += sum(tell.speak and tell.mode is NIGHT for tell in tells)
-    each = {key: round(count / len(SEEDS), 1) for key, count in urgent.items()}
-    print("\nEach month, urgent:", round(urgent.total() / len(SEEDS), 1), each)
-    print("ordinary:", {key: round(n / len(SEEDS), 1) for key, n in ordinary.items()})
-    print("spoken at Night:", round(aloud / len(SEEDS), 1))
+        quiet.update(tell.key for tell in tells if not tell.urgent)
+    each = {key: round(count / MONTHS, 2) for key, count in urgent.items()}
+    print(f"\n{home}, urgent alerts a month: {urgent.total() / MONTHS:.1f}", each)
+    print("not urgent:", {key: round(n / MONTHS, 1) for key, n in quiet.items()})
+    if villa:
+        assert urgent.total() / MONTHS <= 3.5
+        assert urgent["warning"] == 0 and urgent["one_sign"] <= MONTHS / 10
+
+
+@pytest.mark.parametrize("how", [{"ignores": 1 / 3}, {"no_phone": True}])
+def test_when_nobody_answers_at_night(how):
+    """The one way ordinary life with upstairs sensors ends in a siren, and worth knowing:
+    out at Night, back in more than a minute later, and no code."""
+    sirens = 0
+    for seed in range(6):
+        life = month(True, seed, **how)
+        for when in life.times(SirenOn):
+            before = [
+                action.key
+                for t, action in life.log
+                if isinstance(action, Tell) and when - 700 <= t < when
+            ]
+            assert "entry" in before and "one_sign" not in before, sequence(life)
+            sirens += 1
+    print("sirens in 6 months:", sirens)
+    assert sirens
 
 
 def sequence(life: Life) -> str:
@@ -290,9 +334,9 @@ def sequence(life: Life) -> str:
 # ---------- Break-ins ----------
 
 
-def quiet_house(villa: bool, seed: int, mode: Mode) -> Life:
+def quiet_house(villa: bool, seed: int, mode: Mode, pets: bool = False) -> Life:
     """Some days of ordinary life, then nobody about: asleep or out."""
-    life = Life(villa, seed)
+    life = Life(villa, seed, pets)
     life.live(2)
     life.run(2 * DAY)
     life.queue.clear()
@@ -337,6 +381,20 @@ def before_loitering(life: Life) -> None:
     life.run(life.t + 100)
 
 
+def before_bed_again(life: Life) -> None:
+    """Down for water, and only just back upstairs, with the hall still seeing them."""
+    t = life.t
+    life.landing(t)
+    life.walk(t + 10, True)
+    life.run(t + 120)
+    life.send(Seen("hall", "hall_person", True, True))
+    life.wait(5)
+    life.send(Upstairs(True, "landing"))
+    life.wait(5)
+    life.send(Seen("hall", "hall_person", False, True))
+    life.log.clear()
+
+
 def nothing(life: Life) -> None:
     pass
 
@@ -345,6 +403,8 @@ BEFORE = [nothing, before_hold, before_restart, before_loitering]
 
 
 def caught(life: Life, within: float, start: float) -> None:
+    if not life.villa and life.view["mode"] == "night":
+        within += 30  # It may be a resident, so there's a warning first.
     ons, offs = life.times(SirenOn), life.times(SirenOff)
     assert len(ons) == 1 and ons[0] - start <= within, life.log
     assert life.tell("break_in").urgent and life.tell("break_in").backup
@@ -369,6 +429,51 @@ def test_forced_door_is_caught(villa, mode, before):
             caught(life, max(45, pause), start)
 
 
+@pytest.mark.parametrize("before", [nothing, before_hold, before_restart])
+@pytest.mark.parametrize("mode", [NIGHT, AWAY])
+def test_forced_door_with_pets_is_caught_without_seeing_a_person(mode, before):
+    for seed in range(3):
+        for pause in (3, 46, 200):
+            life = quiet_house(True, seed, mode, pets=True)
+            before(life)
+            start = life.t
+            life.door(start, "back", 5)
+            life.sees(start + pause, "hall", 10, False)
+            life.run(start + 1500)
+            caught(life, max(45, pause), start)
+
+
+def test_forced_door_just_after_a_resident_goes_back_up_is_caught():
+    for seed in range(4):
+        for pause in (0, 20, 50):
+            life = quiet_house(True, seed, NIGHT)
+            before_bed_again(life)
+            start = life.t + pause
+            life.door(start, "back", 5)
+            life.sees(start + 10, "hall", 10, True)
+            life.run(start + 1500)
+            caught(life, 45, start)
+
+
+@pytest.mark.parametrize("sleeping", [True, False])
+def test_window_entry_after_one_sign_is_caught(sleeping):
+    """Asleep, it ends in sirens. Awake, the resident is asked, and can sound them."""
+    life = quiet_house(True, 2, NIGHT)
+    start = life.t
+    life.sees(start, "lounge", 5, True)
+    if not sleeping:
+        life.landing(start + 20)
+    life.sees(start + 60, "hall", 5, True)
+    life.run(start + 70)
+    if sleeping:
+        life.run(start + 1500)
+        caught(life, 90, start)
+        return
+    assert life.tell("more_inside").urgent and life.view["incident"]["can_sound"]
+    life.press(Press.SOUND_AGAIN)
+    assert life.level == "break_in" and len(life.all(SirenOn)) == 1
+
+
 @pytest.mark.parametrize("villa", [False, True], ids=["terrace", "villa"])
 @pytest.mark.parametrize("mode", [NIGHT, AWAY])
 @pytest.mark.parametrize("before", BEFORE)
@@ -387,12 +492,23 @@ def test_window_entry_seen_only_inside_is_caught(villa, mode, before):
 
 @pytest.mark.parametrize("mode", [NIGHT, AWAY])
 def test_window_entry_with_pets_and_no_person_seen_is_told(mode):
-    """As the rules say: with movers, movement alone alerts but never sounds."""
-    life = quiet_house(True, 1, mode)
+    """As the rules say: with movers, movement alone is told quietly and never sounds."""
+    life = quiet_house(True, 1, mode, pets=True)
     life.sees(life.t, "lounge", 2, False)
     life.sees(life.t + 20, "hall", 10, False)
     life.run(life.t + 1500)
-    assert life.tell("one_sign").urgent and not life.all(SirenOn)
+    assert life.tells == ["pet_or_person"] and not life.all(SirenOn)
+
+
+@pytest.mark.parametrize("mode", [NIGHT, AWAY])
+def test_window_entry_with_pets_and_one_person_seen_is_caught(mode):
+    for person_first in (True, False):
+        life = quiet_house(True, 1, mode, pets=True)
+        start = life.t
+        life.sees(start, "lounge", 5, person_first)
+        life.sees(start + 20, "hall", 5, not person_first)
+        life.run(start + 1500)
+        caught(life, 50, start)
 
 
 @pytest.mark.parametrize("before, siren", [(before_waiting, False), (Home.up, False)])
@@ -407,39 +523,43 @@ def test_window_entry_while_not_watched_is_only_recorded(before, siren):
     assert life.records == ["moving_inside"] * 2 and not life.tells
 
 
-def test_forced_door_just_after_movement_upstairs_is_taken_for_a_resident():
-    """As the rules say, and worth knowing: this one isn't caught."""
+def test_forced_door_just_after_a_resident_was_downstairs_is_told_quietly():
+    """As the rules say, and worth knowing: taken for them, unless they were seen going up."""
     life = quiet_house(True, 1, NIGHT)
-    life.up()
-    life.wait(50)
+    life.landing(life.t)
+    life.walk(life.t + 5, True)
+    life.run(life.t + 100)
     life.log.clear()
     life.door(life.t, "back")
     life.sees(life.t + 5, "hall", 10, True)
-    life.sees(life.t + 15, "lounge", 10, True)
     life.run(life.t + 1500)
-    assert "went_out" in life.records and not life.tells
+    assert life.tells == ["went_out"]
 
 
 @pytest.mark.parametrize("comes_down", [30, 200])
-def test_going_down_to_look_at_a_door_with_no_code_sounds(comes_down):
-    """As the rules say, and worth knowing: a resident checking the door is a break-in."""
-    life = quiet_house(True, 1, NIGHT)
-    life.door(life.t, "back")
-    life.landing(life.t + comes_down - 10)
-    life.sees(life.t + comes_down, "hall", 10, True)
-    life.run(life.t + 1500)
-    assert len(life.all(SirenOn)) == 1
+def test_going_down_to_look_at_a_door_with_no_code_is_warned_first(comes_down):
+    for answers in (True, False):
+        life = quiet_house(True, 1, NIGHT)
+        life.someone_in = answers
+        life.answers = lambda tell: tell.key == "warning"
+        life.door(life.t, "back")
+        life.landing(life.t + comes_down - 10)
+        life.sees(life.t + comes_down, "hall", 10, True)
+        life.run(life.t + 1500)
+        assert life.tell("warning").params["after_door"]
+        assert len(life.all(SirenOn)) == (0 if answers else 1)
 
 
-def test_leaving_more_than_a_minute_after_away_needs_the_code():
-    """As the rules say, and worth knowing: slow to leave, and the sirens sound at 45 s."""
-    life = Life(False, 1)
+@pytest.mark.parametrize("out, sirens", [(119, 0), (121, 1)])
+def test_leaving_after_away_is_turned_on(out, sirens):
+    """Slower than two minutes, with no code, still sounds."""
+    life = Life(True, 1)
     life.mode(AWAY)
     life.someone_in = False
-    life.door(70, "front")
-    life.sees(73, "hall", 5, True)
+    life.door(out, "front")
+    life.sees(out + 3, "hall", 5, True)
     life.run(500)
-    assert life.times(SirenOn) == [115]
+    assert len(life.all(SirenOn)) == sirens
 
 
 def test_practice_month_never_sounds():
