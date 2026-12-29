@@ -4,7 +4,7 @@ import { icon } from "./views.js";
 
 export const SECTIONS = {
   status: ["Status row", "Mode, rate, usage, heating, parcel, bins"], household: ["Household", ""], rooms: ["Rooms", ""],
-  forecast: ["Heating forecast", "Hall, target and outside"], energy: ["Energy", "Cost today, rate, price chart"], water: ["Water", "Use, flow, meter camera"], cars: ["Cars", ""],
+  forecast: ["Heating forecast", "Inside, target and outside"], energy: ["Energy", "Cost today, rate, price chart"], water: ["Water", "Use, flow, meter camera"], cars: ["Cars", ""],
 };
 const SLOTS = {
   weather: "Weather", mode: "House mode", rate: "Electricity rate", demand: "Electricity being used", climate: "Central heating", heating_status: "Heating status",
@@ -148,7 +148,7 @@ export function findEntities(hass, domains, query, most = 60) {
     .filter((id) => domains.includes(domainOf(id)) && !hass.entities?.[id]?.hidden)
     .map((id) => ({ id, name: nameOf(hass, id) }))
     .filter(({ id, name }) => { const all = `${name} ${id}`.toLowerCase(); return words.every((word) => all.includes(word)); })
-    .sort((a, b) => a.name.localeCompare(b.name, "en-GB") || a.id.localeCompare(b.id));
+    .sort((a, b) => a.name.localeCompare(b.name, hass.locale?.language) || a.id.localeCompare(b.id));
   return { shown: matches.slice(0, most), more: Math.max(0, matches.length - most) };
 }
 
@@ -181,7 +181,7 @@ function describe(draft, key) {
 }
 
 function sectionList(draft, ui) {
-  return `<section class="card"><div class="row"><h2>On the wall</h2><span class="q sm">Tap one to change what’s in it</span></div>${draft.sections.map(({ key, visible }, index) => {
+  return `<section class="card"><div class="row"><h2>On the Home page</h2><span class="q sm">Tap one to change what’s in it</span></div>${draft.sections.map(({ key, visible }, index) => {
     const [name] = SECTIONS[key];
     return `<div class="item ${ui.editor.section === key ? "sel" : ""}"><button class="open" data-do="section" data-value="${key}" aria-pressed="${ui.editor.section === key}"><b>${name}</b><span class="q sm">${esc(describe(draft, key))}</span></button>${mover(`sections/${key}`, index, draft.sections.length, name)}<button class="flip ${visible ? "on" : ""}" role="switch" aria-checked="${visible}" aria-label="Show ${name}" data-do="show" data-path="sections/${key}"><span class="sw"><i></i></span></button></div>`;
   }).join("")}<p class="q sm">Rooms and the heating forecast go in the wide middle column. The others share the sides, in this order.</p>
@@ -194,7 +194,7 @@ function peopleEditor(hass, draft) {
     const name = person.name ?? nameOf(hass, person.ref.entity_id);
     return `<div class="box"><div class="row">${textBox(`${path}/name`, "Name", person.name, nameOf(hass, person.ref.entity_id))}${mover(path, index, draft.people.length, name)}</div>${field(hass, `${path}/ref`, "Person", person.ref, false)}${field(hass, `${path}/tracker`, "Phone, for battery and driving", person.tracker)}${button("remove", path, `Remove ${esc(name)}`)}</div>`;
   }).join("")}${draft.people.length < 10 ? button("pick", "people/+", "Add a person", "d") : '<p class="q sm">Ten people is the most that fit.</p>'}
-  <h2>Place names</h2><p class="q sm">Give a zone a shorter name for the wall.</p>${draft.places.map((place) => {
+  <h2>Place names</h2><p class="q sm">Give a zone a shorter name.</p>${draft.places.map((place) => {
     const path = `places/${place.id}`;
     return `<div class="box"><div class="row">${textBox(`${path}/name`, esc(known(hass, place.ref)), place.name)}${button("remove", path, "Remove")}</div></div>`;
   }).join("")}${button("pick", "places/+", "Add a place name")}`;
@@ -268,6 +268,6 @@ export function editView({ hass, ui }) {
   return `<div class="editor" ${editor.picker ? "inert" : ""}><div class="row bar"><h1>Edit the house pages</h1><div class="group">${actions}</div></div>
     ${editor.conflict ? `<div class="card warn" role="alert"><div><strong>Someone else changed the house pages</strong><div class="q">Your changes can’t be saved over theirs. Load the newer version and make them again.</div></div>${button("reload", "", "Load the newer version")}</div>` : ""}
     ${editor.problem ? `<div class="card warn" role="alert"><strong>${esc(editor.problem)}</strong></div>` : ""}
-    ${problems.map(({ problem, index }) => `<div class="card warn"><div><strong>${esc(problemTitle(problem))}</strong><div class="q">${problem.reason === "disabled" ? "It’s hidden on the wall until it’s turned on again, or you choose another." : "It was removed from Home Assistant. It’s hidden on the wall until you choose."}</div></div><div class="group">${button("fix", "", "Choose another", "", `data-value="${index}"`)}${button("drop", "", "Remove", "ghost", `data-value="${index}"`)}</div></div>`).join("")}
+    ${problems.map(({ problem, index }) => `<div class="card warn"><div><strong>${esc(problemTitle(problem))}</strong><div class="q">${problem.reason === "disabled" ? "It’s hidden until it’s turned on again, or you choose another." : "It was removed from Home Assistant. It’s hidden until you choose."}</div></div><div class="group">${button("fix", "", "Choose another", "", `data-value="${index}"`)}${button("drop", "", "Remove", "ghost", `data-value="${index}"`)}</div></div>`).join("")}
     <div class="two">${sectionList(draft, ui)}<section class="card">${details(hass, draft, ui)}</section></div></div>${editor.picker ? picker(hass, ui) : ""}`;
 }
