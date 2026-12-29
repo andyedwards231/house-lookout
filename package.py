@@ -6,7 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / "custom_components" / "house_lookout"
-KINDS = (".py", ".json", ".js", ".woff2", ".txt")
+KINDS = (".py", ".json", ".js", ".woff2", ".txt", ".wav", ".png")
 
 
 def main() -> Path:
