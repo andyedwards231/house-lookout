@@ -1,14 +1,15 @@
 {
   "domain": "house_lookout",
   "name": "House Lookout",
-  "version": "1.0.0",
   "after_dependencies": [
     "history",
     "map_tiles",
     "mobile_app",
     "recorder"
   ],
-  "codeowners": [],
+  "codeowners": [
+    "@andyedwards231"
+  ],
   "config_flow": true,
   "dependencies": [
     "frontend",
@@ -16,8 +17,11 @@
     "panel_custom",
     "websocket_api"
   ],
+  "documentation": "https://github.com/andyedwards231/house-lookout",
   "integration_type": "service",
   "iot_class": "calculated",
+  "issue_tracker": "https://github.com/andyedwards231/house-lookout/issues",
   "requirements": [],
-  "single_config_entry": true
+  "single_config_entry": true,
+  "version": "1.0.0"
 }

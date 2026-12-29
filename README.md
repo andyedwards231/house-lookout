@@ -13,11 +13,13 @@ Needs Home Assistant 2026.10 or later.
 
 ## Install
 
-1. Copy the `custom_components/house_lookout` folder into the `custom_components` folder in Home Assistant's configuration folder.
+1. In Home Assistant 2026.11 or later, go to **Settings > Marketplace > Add from link** and enter `https://github.com/andyedwards231/house-lookout`. Then install **House Lookout**.
 2. Restart Home Assistant.
 3. Go to **Settings > Devices & services > Add integration** and choose **House Lookout**.
 
-**Lookout** then appears in the sidebar for everyone. To update, replace the folder and restart. Open tablets load the new page by themselves.
+**Lookout** then appears in the sidebar for everyone. Updates appear under **Settings > Updates** and need a restart. Open tablets load the new page by themselves.
+
+To install by hand instead, copy the `custom_components/house_lookout` folder into the `custom_components` folder in Home Assistant's configuration folder. To update, replace the folder and restart.
 
 ### If you use Wall Panel
 
@@ -154,7 +156,7 @@ Run these in this folder. The previews use pretend homes and connect to nothing.
 ```sh
 python3 -m http.server 8765 --bind 127.0.0.1   # then open http://127.0.0.1:8765/preview/
 node --test tests/*.test.mjs
-python -m pytest                               # needs pytest-homeassistant-custom-component
+python -m pytest                               # after: pip install -r requirements-test.txt
 python package.py                              # makes the zip in dist/
 ```
 
