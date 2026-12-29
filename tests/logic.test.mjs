@@ -8,7 +8,10 @@ const at = (value) => Date.parse(value);
 const NOW = at("2026-12-27T18:04:00Z");
 const ago = (minutes) => new Date(NOW - minutes * L.MINUTE).toISOString();
 const state = (id, value, attributes = {}, changed = ago(60)) => ({ entity_id: id, state: String(value), attributes, last_changed: changed, last_updated: changed });
-const home = (...states) => ({ states: Object.fromEntries(states.map((each) => [each.entity_id, each])), config: { unit_system: { length: "km" } }, themes: { darkMode: false } });
+const home = (...states) => ({ states: Object.fromEntries(states.map((each) => [each.entity_id, each])), config: { country: "GB", currency: "GBP", unit_system: { length: "km" } }, locale: { language: "en-GB" }, themes: { darkMode: false } });
+
+L.useHome(home());
+test.afterEach(() => L.useHome(home()));
 
 /* ---------- Words and numbers ---------- */
 
@@ -22,11 +25,11 @@ test("text that is not a number is never zero", () => {
   assert.equal(L.num("0"), 0);
   assert.equal(L.degrees(null), "–");
   assert.equal(L.degrees(-0.04), "0.0°");
-  assert.equal(L.pence(-4.4), "−4.4p");
+  assert.equal(L.priceText(-4.4), "−4.4p");
   assert.equal(L.money(0.77), "77p");
   assert.equal(L.money(0.999), "£1.00");
   assert.equal(L.money(1.2), "£1.20");
-  assert.equal(L.pounds(-1.2), "−£1.20");
+  assert.equal(L.cash(-1.2), "−£1.20");
   assert.equal(L.watts(1530), "1.5 kW");
   assert.equal(L.watts(0.2, "kW"), "200 W");
 });

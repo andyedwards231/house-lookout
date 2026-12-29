@@ -1,4 +1,4 @@
-// A pretend Home Assistant for looking at the house pages. Nothing here talks to a real one.
+// A pretend Home Assistant, in an invented home, for looking at the house pages. Nothing here talks to a real one.
 // The readings are realistic but the places on the map are made up.
 import { copy } from "../custom_components/house_lookout/frontend/edit.js";
 
@@ -119,10 +119,13 @@ const SLOT_DOMAINS = { weather: ["weather"], mode: ["input_select", "sensor"], c
 
 /** The parts of Home Assistant the page uses, with a tiny copy of the server's layout rules. */
 export class FakeHome {
-  constructor({ now = Date.now(), family = FAMILY, admin = true, dark = false, missing = false, slow = 400, waterDays = 7 } = {}) {
+  constructor({ now = Date.now(), family = FAMILY, admin = true, dark = false, missing = false, slow = 400, waterDays = 7, blank = false, locale = {}, config = {} } = {}) {
     Object.assign(this, { now, admin, slow, waterDays, calls: [], pages: new Set(), subscribers: new Set(), revision: 1 });
     this.states = makeStates(now);
     this.layout = makeLayout(addPeople(this.states, family, now));
+    if (blank) this.layout = { ...makeLayout([]), slots: Object.fromEntries(Object.keys(this.layout.slots).map((key) => [key, null])), places: [], cars: [], rooms: [] };
+    this.locale = { language: "en-GB", number_format: "language", time_format: "language", first_weekday: "language", ...locale };
+    this.config = { time_zone: ZONE, country: "GB", currency: "GBP", unit_system: { length: "km" }, ...config };
     if (missing) this.layout.rooms[3].controls.push(control("Bedside Light", "light.gone"));
     this.dark = dark;
     this.connected = true;
@@ -131,7 +134,7 @@ export class FakeHome {
   }
   build() {
     this.hass = {
-      states: this.states, connected: this.connected, connection: this.connection, user: this.user ??= { is_admin: this.admin }, entities: {}, config: { time_zone: ZONE, unit_system: { length: "km" } },
+      states: this.states, connected: this.connected, connection: this.connection, user: this.user ??= { is_admin: this.admin }, entities: {}, config: this.config, locale: this.locale,
       themes: { darkMode: this.dark }, dockedSidebar: "docked", callService: (...call) => this.callService(...call), callWS: (message) => this.callWS(message),
     };
   }
@@ -160,7 +163,7 @@ export class FakeHome {
     return { revision: this.revision, version: "preview", problems: this.problems().length, layout: {
       theme, sections, slots: Object.fromEntries(Object.entries(slots).map(([key, link]) => [key, now(link)])), places: places.map((place) => ({ zone: now(place.ref), name: place.name })),
       people: people.map((person) => ({ id: person.id, name: person.name, entity: now(person.ref), tracker: now(person.tracker) })).filter((person) => person.entity),
-      cars: cars.map((car) => ({ ...car, battery: now(car.battery), range: now(car.range) })),
+      cars: cars.map((car) => ({ ...car, battery: now(car.battery), range: now(car.range) })).filter((car) => car.battery || car.range),
       rooms: rooms.map((each) => ({ id: each.id, name: each.name, temperature: now(each.temperature), humidity: now(each.humidity), light_level: now(each.light_level),
         controls: each.controls.filter((one) => now(one.ref)).map((one) => ({ id: one.id, name: one.name, entity: now(one.ref), style: one.style, light: one.light, details: one.details.filter((d) => now(d.ref)).map((d) => ({ entity: now(d.ref), label: d.label })) })) })),
     } };
