@@ -43,3 +43,26 @@ CONTROL_STYLES: dict[str, tuple[str, ...]] = {
 }
 AUTO_DOMAINS = ("light", "fan")
 SUGGESTED_DOMAINS = (*AUTO_DOMAINS, "switch")
+
+# Every alert there can be, for the event entity. Its words are in strings.json.
+ALERTS = (
+    "lingering",
+    "still_there",
+    "car_opened",
+    "car_unlocked",
+    "entry",
+    "door_no_code",
+    "left_open",
+    "went_out",
+    "one_sign",
+    "more_inside",
+    "pet_or_person",
+    "warning",
+    "break_in",
+    "restarted_during",
+    "fault",
+    "low_battery",
+    "everyone_out",
+    "welcome_home",
+    "practice_over",
+)

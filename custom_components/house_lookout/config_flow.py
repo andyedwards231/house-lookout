@@ -1,4 +1,4 @@
-"""Add the house pages. There is nothing to fill in."""
+"""Add House Lookout. There is nothing to fill in: everything is chosen on its page."""
 
 from __future__ import annotations
 
@@ -20,4 +20,4 @@ class HouseLookoutConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="single_instance_allowed")
         if user_input is None:
             return self.async_show_form(step_id="user")
-        return self.async_create_entry(title="House Lookout", data={})
+        return self.async_create_entry(title="Lookout", data={})

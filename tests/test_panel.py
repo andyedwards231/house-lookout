@@ -29,7 +29,7 @@ async def test_set_up_from_the_screen_once(hass, house):
     )
     assert flow["type"] is FlowResultType.FORM
     result = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
-    assert result["type"] is FlowResultType.CREATE_ENTRY and result["title"] == "House Lookout"
+    assert result["type"] is FlowResultType.CREATE_ENTRY and result["title"] == "Lookout"
     await hass.async_block_till_done()
     assert "house-lookout" in hass.data[DATA_PANELS]
     again = await hass.config_entries.flow.async_init(
