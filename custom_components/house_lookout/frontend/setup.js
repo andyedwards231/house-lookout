@@ -547,7 +547,7 @@ export const setupActions = {
     setup.tests[key] = { busy: true };
     this._draw();
     try {
-      const { results } = await ask(this, "test", { what, ...(id ? { id } : {}) });
+      const { results } = await ask(this, "test", { what, ...(id ? { target: id } : {}) });
       setup.tests[key] = what === "all" ? { results } : { ok: results.every((each) => each.ok), text: results.map((each) => each.text).filter(Boolean).join(" ") || (results.length ? "Done." : "Nothing was tested.") };
     } catch (error) { setup.tests[key] = { ok: false, text: reason(error, "The test couldn’t be done. Try again.") }; }
     this._draw();

@@ -464,7 +464,7 @@ test("tests save first, are sent once each, and say what happened", async () => 
   assert.equal(page.fake.settings.sirens[0].volume, 70);
   await page.press("test", { what: "speaker" });
   await page.press("test", { what: "phone", id: "phone1" });
-  assert.deepEqual(page.sent("test").map(({ what, id }) => [what, id]), [["siren", "s2"], ["speaker", "media_player.bedroom"], ["phone", "phone1"]]);
+  assert.deepEqual(page.sent("test").map(({ what, target }) => [what, target]), [["siren", "s2"], ["speaker", "media_player.bedroom"], ["phone", "phone1"]]);
   assert.match(page.html, /Played quietly/);
   await page.press("go", { step: "check" });
   await tick();

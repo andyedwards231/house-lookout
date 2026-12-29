@@ -204,7 +204,7 @@ All start `house_lookout/`. Errors use code `not_ready`, `not_allowed`, `wrong_c
 | `setup/get` | admin | | `{"revision","settings","code_set","options"}` |
 | `setup/save` | admin | `revision`, `settings` | `{"revision"}` |
 | `setup/code` | admin | `code` (4 to 8 numbers) | |
-| `setup/test` | admin | `what`: `siren` `speaker` `phone` `light` `all`, `id?` | `{"results":[{"name","ok","text"}]}` Quiet and short |
+| `setup/test` | admin | `what`: `siren` `speaker` `phone` `light` `all`, `target?` (never `id`, which Home Assistant uses) | `{"results":[{"name","ok","text"}]}` Quiet and short |
 | `setup/check` | admin | `settings` | `{"checks":[{"ok","name","text"}]}` |
 | `setup/finish` | admin | | Starts practice or goes live |
 
