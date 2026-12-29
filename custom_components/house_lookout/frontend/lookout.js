@@ -1,6 +1,6 @@
 // House Lookout: the Lookout page as markup, and what it works out from Home Assistant. Everything from Home Assistant goes through esc().
 import { DAY, HOUR, MINUTE, clock, esc, longDate, moment, nameOf, offline, startOfDay, stateOf, zoned } from "./logic.js";
-import { alarming, keypad, lasting, left, modeName, needsCode } from "./alarm.js";
+import { alarming, boxed, keypad, lasting, left, modeName, soundSirens } from "./alarm.js";
 import { top } from "./views.js";
 
 const sentence = (value) => { const word = String(value ?? ""); return word.charAt(0).toUpperCase() + word.slice(1); };
@@ -17,9 +17,13 @@ export function camerasOf(data, hass) {
     .map((id, i) => ({ id, area, name: i ? nameOf(hass, id) : area.name })));
 }
 
+/** An urgent alert about a door or movement inside. "It's fine" is only for people outside. */
+const insideAlert = (data) => data.level === "urgent" && data.incident?.count == null && ["inside", "way_in"].includes(data.areas.find((area) => area.id === data.incident?.area)?.kind);
+
 /** The one shown large: what was tapped, then where the trouble is, then the first. */
 export function mainCamera(cameras, data, picked) {
-  return cameras.find((each) => each.id === picked) ?? cameras.find((each) => each.area.id === data?.incident?.area) ?? cameras[0] ?? null;
+  return cameras.find((each) => each.id === picked) ?? cameras.find((each) => each.area.id === data?.incident?.area)
+    ?? (data && insideAlert(data) ? cameras.find((each) => each.area.kind === "inside") : null) ?? cameras[0] ?? null;
 }
 
 /** During an alarm, the camera that shows it, or nothing. A picture of somewhere else would mislead. */
@@ -93,11 +97,18 @@ export function actions(context, camera) {
   if (!guard.live) return "";
   if (!data.finished) return data.admin ? button("Set up Lookout", "setup") : "";
   if (data.sirens?.area) return button("Stop the siren", "press", "stop_hand_siren", "loud");
-  if (alarming(data)) return button(data.sirens ? "Stop the sirens" : "Open the alarm screen", "recall", "", data.sirens ? "white" : "solid");
+  if (alarming(data)) return `${button(data.sirens ? "Stop the sirens" : "Open the alarm screen", "recall", "", data.sirens ? "white" : "solid")}${soundSirens(data, guard)}`;
+  if (insideAlert(data)) {
+    if (guard.sure === "its_me") return `<span class="ask-siren" role="group" aria-label="It was me"><b>Was it you or your family?</b>${button("Yes, it was us", "press", "its_me")}${button("No", "unsure", "", "plain")}</span>`;
+    if (guard.sure === "sound_again") return soundSirens(data, guard);
+    return `${button("It was me", "was_me")}${soundSirens(data, guard)}`;
+  }
   const siren = sirenButton(data, guard, camera);
   if (!on(data)) return `${button("Turn on Night", "mode", "night")}${siren}`;
-  if (data.hold_until > server) return siren;
-  return `${["seen", "lingering", "urgent"].includes(data.level) ? button("It’s fine", "press", "fine") : button("I’m going outside", "press", "going_out")}${siren}`;
+  if (data.hold_until > server) return `${button("Start alerts again", "press", "alerts_on")}${siren}`;
+  if (["seen", "lingering", "urgent"].includes(data.level)) return `${button("It’s fine", "press", "fine")}${siren}`;
+  // With Away on, nobody is in to go out.
+  return `${data.mode === "night" ? button("I’m going outside", "press", "going_out") : ""}${siren}`;
 }
 
 function notes({ guard, server, zone }) {
@@ -185,7 +196,6 @@ export function range(day, now, zone) {
   return { from: to - 12 * HOUR, to, step: 3 };
 }
 
-const modeIn = (text) => (/\boff\b/i.test(text) ? "off" : /\bnight\b/i.test(text) ? "night" : /\baway\b/i.test(text) ? "away" : null);
 /** The mode along the timeline. What it was before the first change isn't known, so that part stays blank. */
 export function modeSpans(events, { from, to }, now, mode, today) {
   const changes = events.filter((each) => each.key === "mode" && each.at * 1000 < to).sort((a, b) => a.at - b.at);
@@ -194,7 +204,7 @@ export function modeSpans(events, { from, to }, now, mode, today) {
   if (!changes.length) return today ? [{ mode, left: 0, width: place(end) }] : [];
   return changes.map((each, i) => {
     const start = place(each.at * 1000);
-    return { mode: !changes[i + 1] && today ? mode : modeIn(each.text), left: start, width: Math.max(0, place(changes[i + 1] ? changes[i + 1].at * 1000 : end) - start) };
+    return { mode: !changes[i + 1] && today ? mode : each.mode ?? null, left: start, width: Math.max(0, place(changes[i + 1] ? changes[i + 1].at * 1000 : end) - start) };
   });
 }
 
@@ -262,13 +272,17 @@ function health({ guard, now, zone }) {
   const { problems = [] } = data;
   const many = problems.length;
   const since = (each) => (each.since ? ` Since ${each.since * 1000 < startOfDay(now, zone) ? `${longDate(each.since * 1000, zone)}, ` : ""}${clock(each.since * 1000, zone)}.` : "");
+  const tested = data.tested_at ? `Last tested on ${longDate(data.tested_at * 1000, zone)}.` : "Not tested yet.";
+  const calm = data.devices === 0 ? ["No devices have been chosen", ""] : ["Every device is answering", data.devices ? `${data.devices} device${data.devices === 1 ? "" : "s"}. ` : ""];
   const results = test?.results ? `<ul class="results">${test.results.map((each) => `<li class="${each.ok ? "" : "bad"}"><b>${esc(each.name)}</b> <span>${esc(each.text)}</span></li>`).join("") || "<li>There was nothing to test.</li>"}</ul>` : "";
   const button = !data.admin ? "" : test?.stage === "ask" ? '<span class="sure"><span>This makes a short, quiet sound on each siren and speaker, switches the lights and messages each phone.</span><button type="button" class="btn small plain" data-do="run_test">Yes, run it</button><button type="button" class="btn small plain" data-do="end_test">Not now</button></span>'
     : `<button type="button" class="btn small plain" data-do="ask_test" ${test?.stage === "busy" ? "disabled" : ""}>${test?.stage === "busy" ? "Testing…" : "Run a test"}</button>`;
-  return `<section class="block health ${many ? "hot" : ""}"><div class="about"><b>${many ? `${many} thing${many === 1 ? " needs" : "s need"} attention` : "Every device is answering"}</b>${many ? problems.map((each) => `<p>${esc(each.text)}${since(each)}</p>`).join("") : "<p>You’ll be told if one stops.</p>"}${test?.error ? `<p>${esc(test.error)}</p>` : ""}${results}</div>${button}</section>`;
+  return `<section class="block health ${many ? "hot" : ""}"><div class="about"><b>${many ? `${many} thing${many === 1 ? " needs" : "s need"} attention` : calm[0]}</b>${many ? problems.map((each) => `<p>${esc(each.text)}${since(each)}</p>`).join("") : ""}<p>${many ? "" : calm[1]}${tested}</p>${test?.error ? `<p>${esc(test.error)}</p>` : ""}${results}</div>${button}</section>`;
 }
 
 /* ---------- The page ---------- */
+
+const urgent = ({ live, data }) => (live && data.level === "urgent" ? "urgent" : "");
 
 function modeSwitch({ guard }) {
   const { data, live } = guard;
@@ -277,9 +291,11 @@ function modeSwitch({ guard }) {
 
 const setupButton = (data) => (data.admin && data.finished ? '<button type="button" class="btn small plain" data-do="setup">Setup</button>' : "");
 
+const codePad = (data, code) => `${keypad(data, code)}<button type="button" class="other slim" data-do="cancel_code">${code.mode ? `Keep ${modeName(data.mode)} on` : "Go back"}</button>`;
+
 function codeBox({ guard }) {
-  if (!guard.code?.mode || alarming(guard.data)) return "";
-  return `<div class="veil" data-close-code><div class="codebox" role="dialog" aria-modal="true" aria-label="Enter your code">${keypad(guard.data, guard.code)}<button type="button" class="other slim" data-do="cancel_code">Keep ${modeName(guard.data.mode)} on</button></div></div>`;
+  if (!boxed(guard.code) || alarming(guard.data)) return "";
+  return `<div class="veil" data-close-code><div class="codebox" role="dialog" aria-modal="true" aria-label="Enter your code">${codePad(guard.data, guard.code)}</div></div>`;
 }
 
 function normal(context) {
@@ -290,7 +306,7 @@ function normal(context) {
   const [title, sub] = headline(context);
   const loud = guard.live && data.finished && data.level === "break_in";
   const head = `<div class="lk-top"><h1>Lookout</h1>${setupButton(data)}${modeSwitch(context)}</div>
-    <section class="banner ${loud ? "loud" : ""} ${guard.live ? "" : "stale"}"><div class="words"><h2>${esc(title)}</h2><p>${esc(sub)}</p>${notes(context)}</div><div class="acts">${actions(context, camera)}</div></section>`;
+    <section class="banner ${loud ? "loud" : urgent(guard)} ${guard.live ? "" : "stale"}"><div class="words"><h2>${esc(title)}</h2><p>${esc(sub)}</p>${notes(context)}</div><div class="acts">${actions(context, camera)}</div></section>`;
   if (!data.finished) return `<div class="lk">${head}${guard.live && data.problems?.length ? health(context) : ""}</div>`;
   const others = cameras.filter((each) => each !== camera);
   const pictures = camera ? `<div class="live ${others.length ? "" : "single"}">${bigPicture(camera, context, guard.live ? (guard.playing === camera.id ? camera.area.text : undefined) : "")}<div class="rung">${ladder(context)}</div>${others.length ? smallPictures(others, context) : ""}</div>` : ladder(context);
@@ -311,11 +327,11 @@ function wall(context) {
   const saved = events.find((each) => each.id === guard.picked && pictureOf(each, guard));
   const stay = ladder(context, true);
   const big = saved ? `<div class="shot"><div class="still"><img src="${esc(pictureOf(saved, guard))}" data-picture="${esc(saved.id)}" alt="${esc(`Saved picture: ${saved.text}`)}"></div><span class="tag"><b>${clock(saved.at * 1000, zone)}</b> ${esc(saved.text)}</span><button type="button" class="back-live" data-do="back_live">Back to live</button></div>` : camera ? bigPicture(camera, context) : "";
-  const trouble = data.problems?.length ? `<div class="sensor hot"><span>Needs attention</span><b class="small">${esc(data.problems[0].text)}</b>${data.problems.length > 1 ? `<span>And ${data.problems.length - 1} more</span>` : ""}</div>` : "";
-  const list = guard.code?.mode && !alarming(data) ? `${keypad(data, guard.code)}<button type="button" class="other slim" data-do="cancel_code">Keep ${modeName(data.mode)} on</button>`
+  const trouble = data.problems?.length ? `<div class="sensor hot"><span>Problem</span><b class="small">${esc(data.problems[0].text)}</b>${data.problems.length > 1 ? `<span>And ${data.problems.length - 1} more</span>` : ""}</div>` : "";
+  const list = boxed(guard.code) && !alarming(data) ? codePad(data, guard.code)
     : `<h2>${data.mode === "night" ? "Tonight" : "Lately"}</h2><div class="tonight">${events.map((each) => `<button type="button" class="event ${each === saved ? "sel" : ""}" aria-pressed="${each === saved}" data-do="saved" data-value="${esc(each.id)}" ${pictureOf(each, guard) ? "" : "disabled"}><span class="mini">${pictureOf(each, guard) ? `<img src="${esc(pictureOf(each, guard))}" data-picture="${esc(each.id)}" alt="">` : dot(kindOf(each, data.areas))}</span><span class="text"><b>${clock(each.at * 1000, zone)}</b><span>${esc(each.text)}</span></span></button>`).join("") || `<p class="q nothing">${history.failed ? "The history couldn’t be loaded." : history.at ? "Nothing yet." : "Loading…"}</p>`}</div>
       <button type="button" class="other slim" data-do="mode" data-value="off" ${guard.live && !guard.busy ? "" : "disabled"}>Turn ${modeName(data.mode)} off</button>`;
-  return `<div class="lk wall ${guard.live ? "" : "stale"}"><div class="main"><div class="banner"><div class="words"><h1>${esc(title)}</h1><p>${esc(sub)}</p>${notes(context)}</div><div class="acts">${actions(context, camera)}</div></div>
+  return `<div class="lk wall ${guard.live ? "" : "stale"}"><div class="main"><div class="banner ${urgent(guard)}"><div class="words"><h1>${esc(title)}</h1><p>${esc(sub)}</p>${notes(context)}</div><div class="acts">${actions(context, camera)}</div></div>
     ${big ? `<div class="live ${others.length ? "" : "single"}">${big}${others.length ? smallPictures(others, context) : ""}</div>` : ""}${stay || tiles(context, trouble)}</div><div class="rail-list">${list}</div></div>`;
 }
 

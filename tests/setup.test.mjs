@@ -365,6 +365,23 @@ test("the code is typed twice, sent once, and kept nowhere", async () => {
   assert.match(page.html, /A code is set/);
 });
 
+test("pets, and downstairs at night with no sensor upstairs, are explained plainly", async () => {
+  const settings = full();
+  const strict = await open({ settings }, "strict");
+  await strict.set("movers", true);
+  assert.match(strict.html, /Movement alone never sounds a siren or wakes anyone\. A door, or a sensor that spots people, has to agree\./);
+  const warned = async (upstairs, change = {}) => {
+    const page = await open({ settings: { ...full(), upstairs } }, "areas");
+    await page.press("area", { value: "a4" });
+    for (const [path, value] of Object.entries(change)) await page.set(`areas/a4/${path}`, value);
+    return page.html.includes("Without a sensor upstairs, going downstairs at night will set off an alert. Add one under Night and Away, or watch this area only when you’re away.");
+  };
+  assert.equal(await warned([]), true);
+  assert.equal(await warned(settings.upstairs), false);
+  assert.equal(await warned([], { when: "away" }), false);
+  assert.equal(await warned([], { when: "night" }), true);
+});
+
 test("unsaved changes warn before leaving, and each step saves by itself", async () => {
   const page = await open({ settings: full() }, "strict");
   await page.set("movers", true);

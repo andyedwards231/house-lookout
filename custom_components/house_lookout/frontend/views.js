@@ -282,7 +282,8 @@ export function pageView(context) {
   return `<div class="page" data-tab="${ui.tab}">${top(context)}<main class="body">${PAGES[ui.tab](context)}</main></div>`;
 }
 
-export function notices({ ui }) {
-  return `${ui.connected ? "" : '<div class="lost" role="status">Lost touch with Home Assistant. These are the last readings.</div>'}${ui.message ? `<div class="toast" role="alert"><span>${esc(ui.message)}</span><button data-do="dismiss" aria-label="Close this message">${icon("close")}</button></div>` : ""}`;
+/** An alarm screen says for itself that it has lost touch. */
+export function notices({ ui }, alarm = false) {
+  return `${ui.connected || alarm ? "" : '<div class="lost" role="status">Lost touch with Home Assistant. These are the last readings.</div>'}${ui.message ? `<div class="toast" role="alert"><span>${esc(ui.message)}</span><button data-do="dismiss" aria-label="Close this message">${icon("close")}</button></div>` : ""}`;
 }
 

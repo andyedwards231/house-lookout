@@ -8,28 +8,28 @@ const picture = (name) => `/preview/cams/${name}.svg?token=pretend`;
 const CAMERAS = { quiet: ["driveway-night", "porch-night", "garden-night", "kitchen-night"], lingering: ["driveway-lit", "porch-night", "garden-night", "kitchen-night"], away: ["driveway-day", "porch-day", "garden-day", "kitchen-day"], break_in: ["driveway-day", "porch-day", "garden-day", "kitchen-day-person"] };
 const IDS = ["camera.driveway", "camera.porch", "camera.garden", "camera.kitchen"];
 
-export const SCENES = ["quiet", "seen", "lingering", "urgent", "hold", "siren", "off", "away", "problem", "unfinished", "practice", "entry", "warning", "break_in", "stopped"];
+export const SCENES = ["quiet", "seen", "lingering", "urgent", "hold", "siren", "off", "away", "problem", "unfinished", "practice", "entry", "warning", "break_in", "stopped", "inside", "timed_out"];
 
 const area = (id, name, kind, state, text, at, extra = {}) => ({ id, name, kind, watched: true, state, text, at, cameras: [], hand_siren: false, box: null, ...extra });
 
 /** What the server would send for one scene. Times are in seconds. */
 export function scene(name, now, extra = {}) {
-  const day = ["away", "problem", "break_in", "stopped", "entry"].includes(name);
-  const broken = ["break_in", "stopped"].includes(name);
+  const day = ["away", "problem", "break_in", "stopped", "timed_out", "entry"].includes(name);
+  const broken = ["break_in", "stopped", "timed_out"].includes(name);
   const stay = { seen: 12, lingering: 47, urgent: 131 }[name];
   const areas = [
     area("a1", "Driveway", "front", stay ? "seen" : "quiet", stay ? "Person" : "Quiet", now - (stay ?? 9000), { cameras: ["camera.driveway"], hand_siren: true }),
     area("a2", "Front door", "way_in", broken || name === "entry" ? "open" : "quiet", broken || name === "entry" ? "Open" : "Closed", now - (broken ? 70 : name === "entry" ? 13 : 7 * HOUR), { cameras: ["camera.porch"] }),
     area("a3", "Garden", "private", name === "problem" ? "fault" : "quiet", name === "problem" ? "Not answering" : "Quiet", now - (name === "problem" ? 2.75 * HOUR : 8000), { cameras: ["camera.garden"], hand_siren: name === "siren" }),
     area("a4", "Kitchen", "inside", broken ? "seen" : "quiet", broken ? "Person" : "Still", now - (broken ? 20 : 8 * HOUR), { cameras: ["camera.kitchen"] }),
-    area("a5", "Hallway", "inside", broken || name === "warning" ? "moving" : "quiet", broken || name === "warning" ? "Movement" : "Still", now - (broken ? 60 : 5 * HOUR)),
+    area("a5", "Hallway", "inside", broken || ["warning", "inside"].includes(name) ? "moving" : "quiet", broken || ["warning", "inside"].includes(name) ? "Movement" : "Still", now - (broken ? 60 : 5 * HOUR)),
     area("a6", "Car", "car", "locked", day ? "Not here" : "Locked", now - 6 * HOUR),
   ];
   const data = {
     now, ready: true, finished: true, mode: day ? "away" : "night", level: "quiet", since: now - 60, headline: "All quiet", detail: "Night is on. One person stayed long enough to alert you, at 02:14.",
-    admin: false, tablet: false, needs_code: true, code_set: true, practice_until: null, countdown: null, sirens: null, hold_until: null, inside: "watching", incident: null, areas, problems: [], protected: "full",
+    admin: false, tablet: false, needs_code: name !== "stopped", code_set: true, practice_until: null, countdown: null, sirens: null, hold_until: null, inside: "watching", incident: null, areas, problems: [], protected: "full", devices: 14, tested_at: now - 12 * 24 * HOUR,
   };
-  const incident = (id, place, times, more = {}) => ({ id, area: place, device: "Driveway camera", started: times[0][0], count: 0, first: null, second: null, times: times.map(([at, text]) => ({ at, text })), ...more });
+  const incident = (id, place, times, more = {}) => ({ id, area: place, device: "Driveway camera", started: times[0][0], count: null, first: null, second: null, can_sound: false, times: times.map(([at, text]) => ({ at, text })), ...more });
   if (stay) {
     const times = [[now - stay, "Light on, picture saved"], ...(stay > 30 ? [[now - stay + 30, "Phone and speaker told"]] : []), ...(stay > 120 ? [[now - stay + 120, "Urgent alert, lights flash"]] : [])];
     Object.assign(data, { level: name, headline: name === "urgent" ? "Still on the driveway" : "Someone is on the driveway", detail: "They came from the street. Nobody has gone out or just arrived home.", incident: incident("i1", "a1", times, { count: stay, first: 30, second: 120 }) });
@@ -40,13 +40,15 @@ export function scene(name, now, extra = {}) {
     siren: { headline: "Driveway siren is sounding", detail: "", sirens: { until: now + 48, area: "a1", started: now - 12 } },
     off: { mode: "off", headline: "Lookout is off", detail: "You won’t be alerted. The history still fills in.", inside: "off", protected: "off", needs_code: true },
     away: { detail: "Away is on, and everything is being watched." },
-    problem: { headline: "Away, but the garden isn’t covered", detail: "Its camera stopped answering. Everything else is being watched.", problems: [{ id: "p1", text: "The garden camera isn’t answering.", since: now - 2.75 * HOUR }], protected: "partly" },
-    unfinished: { finished: false, mode: "off", areas: [], headline: "Lookout is off", detail: "", code_set: false },
+    problem: { headline: "Away, but the garden isn’t covered", detail: "Its camera stopped answering. Everything else is being watched.", devices: 14, problems: [{ id: "p1", text: "The garden camera isn’t answering.", since: now - 2.75 * HOUR }], protected: "partly" },
+    unfinished: { finished: false, mode: "off", areas: [], devices: 0, tested_at: null, headline: "Lookout is off", detail: "", code_set: false },
     practice: { practice_until: now + 9 * 24 * HOUR },
     entry: { level: "entry", headline: "Front door opened", detail: "", countdown: { kind: "entry", ends: now + 32, seconds: 45 }, incident: incident("i2", "a2", [[now - 13, "Front door opened"]]) },
     warning: { level: "warning", headline: "Movement downstairs", detail: "Two sensors saw movement.", countdown: { kind: "warning", ends: now + 24, seconds: 30 }, incident: incident("i3", "a5", [[now - 20, "Movement in the hallway"], [now - 6, "Movement in the kitchen"]]) },
     break_in: { level: "break_in", headline: "Break-in at the front door", detail: "The kitchen camera can see a person.", sirens: { until: now + 161, area: null, started: now - 19 }, incident: incident("i2", "a4", door) },
-    stopped: { level: "checking", headline: "Sirens stopped", detail: "Still watching. The kitchen camera can see a person.", incident: incident("i2", "a4", door) },
+    stopped: { level: "checking", headline: "Sirens stopped", detail: "Still watching. The kitchen camera can see a person.", incident: incident("i2", "a4", door, { can_sound: true }) },
+    timed_out: { level: "break_in", headline: "Possible break-in", detail: "There are signs of someone inside. The sirens have stopped.", incident: incident("i2", "a4", door, { can_sound: true }) },
+    inside: { level: "urgent", headline: "Look at this now", detail: "Something was noticed in the hallway. Look at the cameras.", incident: incident("i4", "a5", [[now - 95, "Movement in the kitchen"], [now - 8, "Movement in the hallway"]], { can_sound: true }) },
   }[name]);
   return Object.assign(data, extra);
 }
@@ -62,7 +64,7 @@ export function pastEvents(now) {
     e(9.6, "a2", "opened", "quiet", "Front door opened", null, 11, [[0, "Opened."], [11, "Closed."]]),
     e(8.9, "a1", "seen", "seen", "Someone walked past", "driveway-walk", 6, [[0, "The driveway camera saw a person. Picture saved."], [6, "They left before 30 seconds, so no alert."]]),
     e(8.2, "a5", "moving_inside", "quiet", "Movement in the hallway", null, 0, [[0, "The hallway sensor saw movement. Lookout was off."]]),
-    e(8.1, null, "mode", "quiet", "Night turned on", null, 0, []),
+    { ...e(8.1, null, "mode", "quiet", "Turned to Night by Sam", null, 0, []), mode: "night" },
     e(4.6, "a1", "seen", "lingering", "Someone by the car", "driveway-lit", 57, [[0, "The driveway camera saw a person. Light on, picture saved."], [30, "Still there after 30 seconds. Phone and bedroom speaker told."], [57, "They left, so the 2 minute alert wasn’t needed."]]),
     e(3.5, "a5", "moving_inside", "quiet", "Movement on the landing", null, 0, [[0, "The landing sensor saw movement."], [120, "Nothing moved downstairs, so no alert."]]),
     e(2.3, "a3", "seen", "seen", "Cat in the garden", "garden-cat", 25, [[0, "The garden camera saw an animal. No alert."]]),
@@ -77,7 +79,7 @@ export class FakeSecurity {
     Object.assign(this, { name, admin, tablet, house, security, empty, twelve, calls: [], fails: {}, listeners: {}, connected: true, wrong: 0 });
     const now = Date.now() / 1000;
     this.events = pastEvents(now);
-    const files = CAMERAS[{ lingering: "lingering", seen: "lingering", urgent: "lingering", away: "away", problem: "away", entry: "away", break_in: "break_in", stopped: "break_in" }[name] ?? "quiet"];
+    const files = CAMERAS[{ lingering: "lingering", seen: "lingering", urgent: "lingering", away: "away", problem: "away", entry: "away", break_in: "break_in", stopped: "break_in", timed_out: "break_in" }[name] ?? "quiet"];
     this.states = Object.fromEntries(IDS.map((id, i) => [id, { entity_id: id, state: name === "problem" && i === 2 ? "unavailable" : "idle", attributes: name === "problem" && i === 2 ? {} : { entity_picture: picture(files[i]), friendly_name: id }, last_changed: iso(now - 2.75 * HOUR) }]));
     this.states["person.sam"] = { entity_id: "person.sam", state: "home", attributes: { friendly_name: "Sam" }, last_changed: iso(now - HOUR) };
     this.states["sensor.demand"] = { entity_id: "sensor.demand", state: "310", attributes: { unit_of_measurement: "W" }, last_changed: iso(now) };
@@ -115,7 +117,7 @@ export class FakeSecurity {
     this.listeners["house_lookout/security/subscribe"]?.({ ...structuredClone(this.data), now: Date.now() / 1000 });
   }
 
-  become(name) { this.send(scene(name, Date.now() / 1000, { admin: this.admin, tablet: this.tablet, needs_code: this.data.needs_code })); }
+  become(name) { this.send(scene(name, Date.now() / 1000, { admin: this.admin, tablet: this.tablet, needs_code: name !== "stopped" && !(this.admin && !this.tablet) })); }
 
   code(message) {
     if (!this.data.needs_code) return;
@@ -131,7 +133,7 @@ export class FakeSecurity {
     if (kind === "security/mode") { if (message.mode === "off") this.code(message); this.become({ off: "off", night: "quiet", away: "away" }[message.mode]); return {}; }
     if (kind === "security/press") {
       if (["its_me", "stop", "all_ok"].includes(message.press)) this.code(message);
-      this.become({ its_me: "off", all_ok: "off", stop: "stopped", sound_again: "break_in", fine: "hold", going_out: "hold", hand_siren: "siren", stop_hand_siren: "quiet" }[message.press]);
+      this.become({ its_me: "off", all_ok: "off", stop: "stopped", sound_again: "break_in", fine: "hold", going_out: "hold", hand_siren: "siren", stop_hand_siren: "quiet", alerts_on: "quiet" }[message.press]);
       return {};
     }
     if (kind === "setup/test") return { results: [{ name: "Hall siren", ok: true, text: "Sounded for half a second." }, { name: "Sam’s phone", ok: false, text: "No answer." }] };

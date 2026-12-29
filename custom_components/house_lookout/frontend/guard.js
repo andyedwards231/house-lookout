@@ -1,6 +1,6 @@
 // House Lookout: the working side of the Lookout page and alarm screens. Listens, sends, times and tidies up. The markup is in lookout.js and alarm.js.
 import { MINUTE, safePicture, stateOf } from "./logic.js";
-import { CODE_IDLE, HOLD_TIME, LEAST, MOST, alarmKey, alarmStage, alarming, canPutAside, doneOver, needsCode, purpose, tabletMove } from "./alarm.js";
+import { CODE_IDLE, HOLD_TIME, LEAST, MOST, alarmKey, alarmStage, alarming, boxed, canPutAside, doneOver, needsCode, purpose, tabletMove } from "./alarm.js";
 import { dayStart, range, wantedCameras } from "./lookout.js";
 
 const SECURITY = "house_lookout/security";
@@ -8,7 +8,7 @@ const STILLS_EVERY = 10_000;
 const STILL_OLD = 35_000;
 const LIVE_RETRY = 5 * MINUTE;
 const LIVE_RENEW = 30 * MINUTE; // A stream left open all night slowly fills an old tablet's memory.
-const REMEMBER = 2 * MINUTE;
+const LEFT_ALONE = 2 * MINUTE;
 const NO_ANSWER = "No answer from Home Assistant. Check whether it worked, then try again.";
 
 /** Keep one subscription going: try again after a failure, and start afresh when Home Assistant comes back. */
@@ -99,7 +99,7 @@ export class Guard {
     this.link.close();
     this._listening?.abort();
     this._letGo();
-    this._forget();
+    this._clearCode();
     this._closeLive();
     for (const timer of [this._slow, this._second, this._stillTimer, this._historyTimer, this._moveTimer, this._codeTimer, this._doneTimer]) clearTimeout(timer);
     this._stillTimer = null;
@@ -131,15 +131,19 @@ export class Guard {
     view.live = data.ready !== false;
     view.why = "gone";
     view.heard = data.now * 1000;
-    if (data.incident?.id !== old?.incident?.id && data.incident) Object.assign(view, { camera: null, picked: null });
+    if (data.incident?.id !== old?.incident?.id) {
+      view.sure = null;
+      if (view.code?.press) this._clearCode();
+      if (data.incident) Object.assign(view, { camera: null, picked: null });
+    }
     const key = alarmKey(data);
     if (key !== view.aside) view.aside = null;
     if (key !== alarmKey(old)) {
       this._stage = performance.now();
       view.sure = null;
-      // A mode someone was about to change gives way to the alarm. The numbers typed so far still count.
-      if (key && view.code?.mode) { const { mode, ...rest } = view.code; view.code = rest; }
-      if (!key && !view.code?.mode) this._clearCode();
+      // What someone was about to do gives way to the alarm. The numbers typed so far still count.
+      if (key && boxed(view.code)) { const { mode, press, ...rest } = view.code; view.code = rest; }
+      if (!key && !boxed(view.code)) this._clearCode();
       if (key && alarmStage(data, view) !== "done") view.done = null;
     }
     if (view.code?.mode === data.mode) this._clearCode();
@@ -179,7 +183,7 @@ export class Guard {
 
   /** Once a minute. A tablet left alone goes back to how it starts. */
   tick() {
-    if (this.view.data?.tablet && performance.now() - this._touched > REMEMBER) {
+    if (this.view.data?.tablet && performance.now() - this._touched > LEFT_ALONE) {
       Object.assign(this.view, { camera: null, picked: null, filter: "all", all: false, day: null, choosing: false, sure: null, test: null });
     }
   }
@@ -365,28 +369,31 @@ export class Guard {
   do_siren({ value }) { this._siren(value); }
   _siren(area) { this._send("hand_siren", { type: `${SECURITY}/press`, press: "hand_siren", area }); }
 
-  do_sure({ value }) { if (!this._early) { this.view.sure = value; this.page._focus = ".alarm .yes"; this.page._draw(); } }
+  do_sure({ value }) { if (!this._early) { this.view.sure = value; this.page._focus = ".alarm .yes, .ask-siren .btn"; this.page._draw(); } }
   do_unsure() { this.view.sure = null; this.page._draw(); }
 
   do_mode({ value }) {
     const { data } = this.view;
     if (data.mode === value) return;
     if (needsCode(data) && (value === "off" || (data.mode === "away" && value === "night"))) {
-      this.view.code = { mode: value, count: 0, error: null, busy: false };
-      this._typed = "";
-      this.page._focus = ".pad .key";
-      this._codeWaits();
-      this.page._draw();
+      this._askCode({ mode: value });
     } else this._send("mode", { type: `${SECURITY}/mode`, mode: value });
   }
 
   do_back_on({ value }) { this._finish(); this._send("mode", { type: `${SECURITY}/mode`, mode: value }); }
   do_finish() { this._finish(); }
 
+  /** Someone says an alert inside was them. */
+  do_was_me() {
+    if (needsCode(this.view.data)) this._askCode({ press: "its_me" });
+    else this.do_sure({ value: "its_me" });
+  }
+
   /** Lookout is off, or let someone off. Say which, then go back to the house pages. */
   _over({ key, mode, home }, code) {
     const { view } = this;
-    if (mode === "night" && key?.startsWith("warning")) { this.page._say("OK. Movement inside won’t alert you until it has been still for a while."); return; }
+    if (!key) { this.page._say("Thanks. That alert is over."); return; }
+    if (mode === "night" && key.startsWith("warning")) { this.page._say("OK. Movement inside won’t alert you until it has been still for a while."); return; }
     view.done = { at: Date.now(), key, mode, home, code };
     clearTimeout(this._doneTimer);
     this._doneTimer = setTimeout(() => { if (doneOver(view.done, Date.now())) this._finish(); }, 6050);
@@ -401,13 +408,20 @@ export class Guard {
 
   /* ----- The code. It is kept here, never in the page's markup ----- */
 
+  _askCode(what) {
+    this.view.code = { ...what, count: 0, error: null, busy: false };
+    this._typed = "";
+    this.page._focus = ".pad .key";
+    this._codeWaits();
+    this.page._draw();
+  }
+
   _codeWaits() {
     clearTimeout(this._codeTimer);
     this._codeTimer = setTimeout(() => { this._clearCode(); this.page._draw(); }, CODE_IDLE);
   }
 
   _clearCode() { clearTimeout(this._codeTimer); this._typed = ""; this.view.code = null; }
-  _forget() { this._clearCode(); this._right = null; clearTimeout(this._rightTimer); }
 
   do_digit({ value }) { this._type(value); }
 
@@ -426,7 +440,6 @@ export class Guard {
   do_all_ok() {
     if (this._early) return;
     if (!needsCode(this.view.data)) { this.do_press({ value: "all_ok" }); return; }
-    if (this._right) { this._typed = this._right; this.do_send_code(); return; }
     this.view.code = { count: 0, error: null, busy: false };
     this.page._draw();
   }
@@ -439,22 +452,15 @@ export class Guard {
     const { press, mode } = purpose(data, view.code);
     if (!press && !mode) return;
     clearTimeout(this._codeTimer);
+    this._typed = ""; // Gone from here as soon as it is sent.
     const asked = view.code = { ...view.code, count: code.length, error: null, busy: true };
     this.page._draw();
     const before = { key: alarmKey(data), mode: data.mode, home: data.level === "entry" };
     try {
       await this._ask(mode ? { type: `${SECURITY}/mode`, mode, code } : { type: `${SECURITY}/press`, press, code });
-      if (press === "stop") {
-        // "Is everything OK?" comes next. The same person shouldn't have to type it twice.
-        this._right = code;
-        clearTimeout(this._rightTimer);
-        this._rightTimer = setTimeout(() => { this._right = null; }, REMEMBER);
-      } else this._right = null;
       this._clearCode();
       if (press === "its_me" || press === "all_ok") this._over(before, true);
     } catch (error) {
-      this._typed = "";
-      this._right = null;
       if (view.code && (view.code === asked || view.code.busy)) view.code = { ...view.code, count: 0, busy: false, error: error?.code === "wrong_code" ? "Wrong code. Try again" : error?.code ? error.message : NO_ANSWER };
       this._codeWaits();
     }
@@ -465,11 +471,11 @@ export class Guard {
   _key(event) {
     const { view, page } = this;
     const stage = view.data && alarmStage(view.data, view);
-    const typing = view.code?.mode || (stage && stage !== "done" && needsCode(view.data) && (stage !== "checking" || view.code));
+    const typing = boxed(view.code) || (stage && stage !== "done" && needsCode(view.data) && (stage !== "checking" || view.code));
     if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
     if (event.key === "Escape" && view.code) { this.do_cancel_code(); return; }
     if (event.key === "Escape" && stage && stage !== "done" && canPutAside(view.data, view)) { this.do_aside(); return; }
-    if (event.key === "Tab" && view.code?.mode && !stage) { this._trap(event); return; }
+    if (event.key === "Tab" && boxed(view.code) && !stage) { this._trap(event); return; }
     if (!typing || (!stage && page.shadowRoot.activeElement?.nodeName === "INPUT")) return;
     if (/^\d$/.test(event.key)) { event.preventDefault(); this._type(event.key); this._byKeyboard = true; }
     else if (event.key === "Backspace" || event.key === "Delete") { event.preventDefault(); this._type("delete"); this._byKeyboard = true; }

@@ -332,7 +332,7 @@ export class HouseLookoutPage extends Base {
     const look = `root ${this._shape ?? ""} ${dark ? "night" : ""}`.replace(/\s+/g, " ").trim();
     if (this._root.className !== look) this._root.className = look;
     this.style.background = dark ? "#0C1211" : "#EEF2F1";
-    for (const [target, key, markup] of [[this._body, "_page", html], [this._alarm, "_alert", alarm], [this._notices, "_said", notices(context) + asideView(context)]]) {
+    for (const [target, key, markup] of [[this._body, "_page", html], [this._alarm, "_alert", alarm], [this._notices, "_said", notices(context, stage && stage !== "done") + asideView(context)]]) {
       if (this[key] === markup) continue;
       this[key] = markup;
       const template = document.createElement("template");
