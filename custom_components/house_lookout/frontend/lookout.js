@@ -115,7 +115,7 @@ function notes({ guard, server, zone }) {
   const { data, live } = guard;
   if (!live || !data.finished) return "";
   const lines = [];
-  if (data.hold_until > server) lines.push(`Outside alerts are held until ${clock(data.hold_until * 1000, zone)}.`);
+  if (on(data) && data.hold_until > server) lines.push(`Outside alerts are held until ${clock(data.hold_until * 1000, zone)}.`);
   if (data.practice_until > server) lines.push(`Practising until ${longDate(data.practice_until * 1000, zone)}. A break-in won’t sound the sirens yet.`);
   return lines.map((line) => `<p class="note">${line}</p>`).join("");
 }
@@ -219,7 +219,7 @@ export function chosen(shown, picked) {
 
 const dot = (kind) => `<i class="ink ${kind}" aria-hidden="true"></i>`;
 const pictureOf = (event, guard) => guard.pictures.get(event.id) ?? null;
-const about = (event) => [event.practice ? "Practice" : "", event.why?.length ? event.why.at(-1).text : ""].filter(Boolean).join(". ");
+const about = (event) => [event.practice ? "Practice" : "", event.why?.length && event.why.at(-1).text !== event.text ? event.why.at(-1).text : ""].filter(Boolean).join(". ");
 
 function timeline(context) {
   const { guard, hass, zone } = context;

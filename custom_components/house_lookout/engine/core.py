@@ -241,10 +241,17 @@ class Engine:
 
     # ---------- Modes ----------
 
-    def _set_mode(self, mode: Mode, by: str = "", automatic: bool = False) -> None:
+    def _set_mode(
+        self, mode: Mode, by: str = "", automatic: bool = False, pressed: bool = False
+    ) -> None:
+        """Change the mode. pressed: a button did this, and is in the history already."""
         s = self._s
         if mode == s.mode or (automatic and self._level() in SERIOUS):
             return
+        if mode is Mode.OFF and s.inner is not None and not pressed:
+            # So what happened inside says how it ended, too.
+            inner = s.inner
+            self._record("turned_off", area=inner.area, incident=inner.incident, params={"by": by})
         watched_before = {area.id for area in self._config.areas if self._watched(area)}
         s.mode = mode
         s.leaving_until = None
@@ -1009,7 +1016,7 @@ class Engine:
             case Press.ALL_OK if level in (Level.BREAK_IN, Level.CHECKING):
                 inner = s.inner
                 self._record("all_ok", level, inner.area, inner.incident, {"by": event.by})
-                self._set_mode(Mode.OFF, event.by)
+                self._set_mode(Mode.OFF, event.by, pressed=True)
             case Press.ALERTS_ON if s.hold_until is not None:
                 self._record("alerts_on", params={"by": event.by})
                 s.car_hold_until = None
@@ -1036,7 +1043,7 @@ class Engine:
         ):
             night = s.mode is Mode.NIGHT
             self._record("welcome", inner.level, inner.area, inner.incident, {"by": by})
-            self._set_mode(Mode.OFF, by)
+            self._set_mode(Mode.OFF, by, pressed=True)
             if inner.door and night:  # They may have been on their way out.
                 s.out[inner.device] = Out(s.now)
         else:

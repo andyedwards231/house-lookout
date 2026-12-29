@@ -799,6 +799,7 @@ def test_mode_changes_at_every_serious_level(home, level):
     home.mode(OFF)
     assert home.level == "quiet" and home.engine.wake_at() is None
     assert len(home.all(SirenOff)) == 1
+    assert home.records.count("turned_off") == (level != "checking"), "it had ended before"
 
 
 @pytest.mark.parametrize("level", ["seen", "lingering", "urgent"])

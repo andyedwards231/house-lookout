@@ -301,4 +301,4 @@ def test_the_rules_send_what_the_sentences_need():
     assert "The sirens are on" in told["break_in"]
     assert told["lingering"].startswith("Something is moving on the driveway")
     assert told["fault"].startswith("Camera isn’t working")
-    assert lines["all_ok"] == "Everything was OK by Sam" and "left" in lines
+    assert lines["all_ok"] == "“Everything’s OK” was used by Sam" and "left" in lines

@@ -32,12 +32,16 @@ Everything is chosen by the user. No device, name, room or place is built in. No
 class Engine:
     def __init__(self, config: Config, memory: dict | None, now: float): ...
     def handle(self, event: Event, now: float) -> list[Action]: ...
-    def tick(self, now: float) -> list[Action]: ...      # Safe to call at any time, any number of times.
-    def wake_at(self) -> float | None: ...               # When tick() next has something to do.
-    def start(self, now: float) -> list[Action]: ...     # Once after a restart. First action is SirenOff if sirens may be on.
+    def tick(
+        self, now: float
+    ) -> list[Action]: ...  # Safe to call at any time, any number of times.
+    def wake_at(self) -> float | None: ...  # When tick() next has something to do.
+    def start(
+        self, now: float
+    ) -> list[Action]: ...  # Once after a restart. First action is SirenOff if sirens may be on.
     def reconfigure(self, config: Config, now: float) -> list[Action]: ...
-    def memory(self) -> dict: ...                        # JSON. Enough to carry on after a restart.
-    def view(self, now: float) -> dict: ...              # Part 4.
+    def memory(self) -> dict: ...  # JSON. Enough to carry on after a restart.
+    def view(self, now: float) -> dict: ...  # Part 4.
 ```
 
 **Watched.** An area is watched when the mode is in `area.modes`. In Off, Seen and Opened only make Record and Snapshot, never Tell, lights, sirens or Step.
@@ -102,7 +106,7 @@ These replace whatever above says otherwise.
 4. **After one sign.** While a `one_sign` incident is active, Upstairs movement lets inside off as usual, but the next different device to see movement inside makes a Tell `more_inside`: urgent, spoken at Night, buttons ITS_ME and SOUND_AGAIN, once per incident. It never sounds a siren by itself, because someone is awake and may be the one moving. SOUND_AGAIN then sounds the sirens as if after a break-in, and ITS_ME ends the incident and lets inside off.
 5. **Pets or a robot vacuum** (`movers`). Inside movement that isn't a person never makes `one_sign`. The first in each period of Night or Away makes a Tell `pet_or_person`: quiet, no speech, not urgent. The rest are only recorded. It still counts after a door opened with no code, and beside a person seen by another device.
 6. **Alerts back on.** Press `ALERTS_ON` ends a hold now. Tracks still going count from zero.
-7. Record keys: a press is recorded under its own name (`stop`, not `stopped`). `opened` is a door or car seen to open when nothing follows from it.
+7. Record keys: a press is recorded under its own name (`stop`, not `stopped`). `turned_off` joins an incident inside when the mode is changed to Off during it. `opened` is a door or car seen to open when nothing follows from it.
 8. `view()["incident"]` also has `can_sound`: whether SOUND_AGAIN would work now.
 
 9. **On their way down.** At Night inside isn't watched until 120 s after the last Upstairs movement. Upstairs movement after the last movement inside means a door isn't "from indoors".
