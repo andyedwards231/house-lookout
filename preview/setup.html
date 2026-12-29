@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Setup preview (pretend data)</title><style>body{margin:0}</style></head>
+<body><script type="module">
+// To open it: python3 -m http.server 8765 --bind 127.0.0.1, run in the project folder, then http://127.0.0.1:8765/preview/setup.html
+// Options: ?home=full|blank&step=areas|sound|modes|strict|check&area=a1&more&night&gone&do=<JSON list of data-do attributes to press>
+import { morph } from "../custom_components/house_lookout/frontend/panel.js";
+import { FONT, STYLE } from "../custom_components/house_lookout/frontend/style.js";
+import { SETUP_STYLE, setupActions, setupView } from "../custom_components/house_lookout/frontend/setup.js";
+import { FakeSetup, blank, full } from "./fake-setup.js";
+const q = new URLSearchParams(location.search);
+const settings = q.get("home") === "blank" ? blank() : full();
+const fake = new FakeSetup({ settings, codeSet: q.get("home") !== "blank", dark: q.has("night") });
+if (q.has("gone")) { fake.options.entities = fake.options.entities.filter((each) => !/drive_camera_person|siren.drive|media_player.bedroom/.test(each.entity_id)); for (const id of ["binary_sensor.drive_camera_person", "siren.drive_camera", "media_player.bedroom"]) delete fake.hass.states[id]; }
+class Preview extends HTMLElement {
+  _ui = { setup: null };
+  _hass = fake.hass;
+  connectedCallback() {
+    const root = this.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>${STYLE}${SETUP_STYLE}</style><div class="root ${q.has("night") ? "night" : ""}"><div></div><p role="status" style="position:fixed;bottom:0;right:0"></p></div>`;
+    [this._body, this._said] = root.lastElementChild.children;
+    root.addEventListener("click", (event) => { const target = event.target.closest("[data-do]"); if (target && !target.disabled) setupActions[target.dataset.do]?.call(this, target.dataset, event); });
+    for (const name of ["input", "change"]) root.addEventListener(name, (event) => setupActions[name].call(this, event.target.dataset, event));
+  }
+  _draw() { this._frame ??= requestAnimationFrame(() => { this._frame = null; this._paint(); }); }
+  _paint() {
+    const template = document.createElement("template");
+    template.innerHTML = this._ui.setup ? setupView({ hass: this._hass, ui: this._ui, now: Date.now(), zone: "Europe/London", admin: true }) : "<p>Setup is closed.</p>";
+    morph(this._body, template.content);
+    if (this._focus) { this._body.querySelector(this._focus)?.focus(); this._focus = null; }
+  }
+  _say(text) { this._said.textContent = text; setTimeout(() => { this._said.textContent = ""; }, 4000); }
+}
+customElements.define("setup-preview", Preview);
+const page = document.body.appendChild(document.createElement("setup-preview"));
+Object.assign(window, { page, fake });
+new FontFace(FONT, "url(../custom_components/house_lookout/frontend/figtree.woff2)", { weight: "300 900" }).load().then((font) => document.fonts.add(font));
+await setupActions.open.call(page, { step: q.get("step") });
+page._paint();
+if (q.get("area")) setupActions["setup-area"].call(page, { value: q.get("area") });
+if (q.has("more")) setupActions["setup-more"].call(page);
+page._paint();
+for (const each of JSON.parse(q.get("do") ?? "[]")) {
+  const target = [...page._body.querySelectorAll("[data-do]")].find((one) => Object.entries(each).every(([key, value]) => one.dataset[key] === value));
+  if (!target) throw new Error(`No button for ${JSON.stringify(each)}`);
+  target.click();
+  await new Promise((next) => setTimeout(next, 50));
+  page._paint();
+}
+document.title = "ready";
+</script></body></html>
