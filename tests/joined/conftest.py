@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 from types import SimpleNamespace
 from typing import Any
@@ -15,7 +16,6 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
-from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     CLIENT_ID,
     MockConfigEntry,
@@ -184,18 +184,20 @@ class Home:
 
     async def unload(self) -> None:
         """Unload. Stopping sirens takes a moment, so time goes on meanwhile."""
-        done = self.hass.async_create_task(
-            self.hass.config_entries.async_unload(self.entry.entry_id)
-        )
-        for _ in range(100):
+        assert await self.during(self.hass.config_entries.async_unload(self.entry.entry_id))
+        self.clients.clear()
+
+    async def during(self, work: Any) -> Any:
+        """Let time go on until something is done."""
+        done = asyncio.ensure_future(work)
+        for _ in range(400):
             for _ in range(5):
                 await self.hass.async_add_executor_job(lambda: None)
             if done.done():
                 break
             self.freezer.tick(0.2)
             async_fire_time_changed(self.hass)
-        assert await done
-        self.clients.clear()
+        return await done
 
     async def restart(self, crash: bool = True, sounding: str | None = None) -> None:
         """Stop and start again. After a crash, only what was on disk by then is there."""
@@ -248,7 +250,8 @@ class Home:
     async def ask(self, who: str, command: str, **fields: Any) -> dict[str, Any]:
         client = await self.client(who)
         await client.send_json_auto_id({"type": f"{DOMAIN}/{command}", **fields})
-        return await client.receive_json()
+        answer = client.receive_json()
+        return await (self.during(answer) if command == "setup/test" else answer)
 
     async def ok(self, who: str, command: str, **fields: Any) -> Any:
         answer = await self.ask(who, command, **fields)

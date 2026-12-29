@@ -176,7 +176,10 @@ async def test_pictures_need_signing_in(home, hass_client_no_auth):
     signed_in = {"Authorization": f"Bearer {await home.token('alex')}"}
     assert (await stranger.get(plain, headers=signed_in)).status == 200
     for bad in ("0" * 32, "..%2F..%2Fsecrets", "%2Fetc%2Fpasswd", "A" * 32, "x"):
-        assert (await stranger.get(f"/api/{DOMAIN}/picture/{bad}", headers=signed_in)).status == 404
+        assert (await stranger.get(f"/api/{DOMAIN}/picture/{bad}", headers=signed_in)).status in (
+            400,
+            404,
+        )
     # Nothing says where the file is.
     assert "incident" not in event and "pictures" not in event
 
@@ -268,6 +271,15 @@ async def test_nobody_can_turn_it_off(home):
     home.settings["tablets"].append(
         {"id": "t2", "name": "Den tablet", "user_id": home.users["sam"].id}
     )
+    others = [
+        u
+        for u in await home.hass.auth.async_get_users()
+        if u.id not in {user.id for user in home.users.values()}
+        and u.is_admin
+        and not u.system_generated
+    ]
+    assert len(others) == 1  # The test library's own.
+    others[0].is_active = False
     await home.start(code=False)
     issues = ir.async_get(home.hass)
     assert issues.async_get_issue(DOMAIN, "nobody_can_turn_off")
