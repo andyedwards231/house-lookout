@@ -298,6 +298,7 @@ def quiet_house(villa: bool, seed: int, mode: Mode) -> Life:
     life.queue.clear()
     life.someone_in = False
     life.up_at = 0
+    life.blocked.clear()  # Everything has gone off by now.
     life.to(2 * DAY + 100)
     for area in ("drive", "garden", "hall", "lounge", "front"):
         for device in (f"{area}_person", f"{area}_pir"):
