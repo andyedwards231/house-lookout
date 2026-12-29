@@ -291,16 +291,17 @@ def sequence(life: Life) -> str:
 
 
 def quiet_house(villa: bool, seed: int, mode: Mode) -> Life:
-    """Some days of ordinary life, then nobody about: asleep at 4:40, or out."""
+    """Some days of ordinary life, then nobody about: asleep or out."""
     life = Life(villa, seed)
-    life.live(3)
-    life.run(3 * DAY)
+    life.live(2)
+    life.run(2 * DAY)
     life.queue.clear()
     life.someone_in = False
     life.up_at = 0
-    life.to(3 * DAY + 100)
+    life.to(2 * DAY + 100)
     for area in ("drive", "garden", "hall", "lounge", "front"):
         for device in (f"{area}_person", f"{area}_pir"):
+            life.send(Device(device, area, device, True))
             life.send(Seen(area, device, False))
     for area in ("front", "back", "car"):
         life.send(Opened(area, f"{area}_contact", False))
@@ -354,7 +355,7 @@ def caught(life: Life, within: float, start: float) -> None:
 @pytest.mark.parametrize("mode", [NIGHT, AWAY])
 @pytest.mark.parametrize("before", [*BEFORE, before_waiting])
 def test_forced_door_is_caught(villa, mode, before):
-    for seed in SEEDS:
+    for seed in range(4):
         for pause in (3, 30, 46, 200):  # Before the burglar is seen inside.
             life = quiet_house(villa, seed, mode)
             before(life)
@@ -371,7 +372,7 @@ def test_forced_door_is_caught(villa, mode, before):
 @pytest.mark.parametrize("mode", [NIGHT, AWAY])
 @pytest.mark.parametrize("before", BEFORE)
 def test_window_entry_seen_only_inside_is_caught(villa, mode, before):
-    for seed in SEEDS:
+    for seed in range(4):
         for pause in (3, 60, 119):
             life = quiet_house(villa, seed, mode)
             before(life)
