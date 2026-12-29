@@ -174,6 +174,17 @@ async def test_a_new_link_must_exist_but_an_old_one_may_have_gone(hass, home):
     assert store.revision == 2
 
 
+async def test_lookout_cannot_watch_itself(hass, home):
+    own = er.async_get(hass).async_get_or_create("binary_sensor", "house_lookout", "outside")
+    hass.states.async_set(own.entity_id, "off")
+    assert own.entity_id not in {each["entity_id"] for each in setup_options(hass, [])["entities"]}
+    store = await start(hass)
+    link = {"id": own.id, "entity_id": own.entity_id}
+    with pytest.raises(SettingsError, match="Lookout’s own"):
+        await store.async_save(0, settings(upstairs=[link]))
+    assert store.revision == 0
+
+
 async def test_rename_is_followed_and_saved(hass, home, hass_storage):
     store = await start(hass)
     await store.async_save(0, settings(upstairs=[home.add("binary_sensor.landing")]))

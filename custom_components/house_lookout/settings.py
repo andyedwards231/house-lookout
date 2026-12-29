@@ -754,7 +754,10 @@ class SettingsStore:
         before = [link.ref for link in links(self.settings)]
         allowed = {ref["entity_id"] for ref in before} | {ref["id"] for ref in before if ref["id"]}
         for _, _, ref in links(settings):
-            if find_entry(registry, ref) or self.hass.states.get(ref["entity_id"]):
+            entry = find_entry(registry, ref)
+            if entry and entry.platform == DOMAIN:
+                raise SettingsError(f"{entry.entity_id} is Lookout’s own, so it can’t watch it.")
+            if entry or self.hass.states.get(ref["entity_id"]):
                 continue
             if ref["entity_id"] not in allowed and ref["id"] not in allowed:
                 raise SettingsError(f"{ref['entity_id']} isn’t in Home Assistant.")
@@ -794,6 +797,8 @@ def setup_options(hass: HomeAssistant, users: Iterable[Any]) -> dict[str, Any]:
     for entry in registry.entities.values():
         if entry.domain not in _USABLE or entry.disabled or entry.hidden:
             continue
+        if entry.platform == DOMAIN:
+            continue  # Watching itself, Lookout would never go quiet.
         entities.append(
             {
                 "id": entry.id,
