@@ -1,6 +1,7 @@
 // The Lookout page and alarm screens: what they show, what they never show, and the decisions behind them.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { inspect } from "node:util";
 import { alarmKey, alarmStage, alarmView, announce, asideView, keypad, lasting, left, needsCode, purpose, tabletMove } from "../custom_components/house_lookout/frontend/alarm.js";
 import { Guard, Link } from "../custom_components/house_lookout/frontend/guard.js";
 import { actions, alarmCamera, camerasOf, chosen, clockSeconds, dayStart, filtered, headline, kindOf, lookoutPage, mainCamera, modeSpans, range, sensorView, sirenArea, stayed, wantedCameras } from "../custom_components/house_lookout/frontend/lookout.js";
@@ -119,11 +120,68 @@ test("buttons fit what is happening", () => {
   assert.match(say("lingering"), /It’s fine[\s\S]*Hold for siren/);
   assert.match(say("quiet"), /I’m going outside/);
   assert.ok(!/going outside|It’s fine/.test(say("hold")));
+  assert.match(say("hold"), /data-do="press" data-value="alerts_on"[^>]*>Start alerts again<[\s\S]*Hold for siren/);
   assert.match(say("off"), /Turn on Night/);
   assert.match(say("siren"), /stop_hand_siren/);
   assert.equal(say("unfinished"), "");
   assert.match(say("unfinished", { data: { admin: true } }), /Set up Lookout/);
   assert.match(headline(contextOf("unfinished", { data: { admin: true } }))[0], /isn’t set up/);
+});
+
+test("sirens that are quiet can be sounded by hand, after a question", () => {
+  const page = (name, extra) => { const context = contextOf(name, extra); return lookoutPage(context) + alarmView(context, ""); };
+  for (const tablet of [true, false]) for (const name of ["inside", "timed_out"]) {
+    assert.match(page(name, { data: { tablet } }), /data-do="sure" data-value="sound_again"[^>]*>Sound the sirens</);
+    assert.ok(!page(name, { data: { tablet } }).includes('data-do="press" data-value="sound_again"'));
+    assert.match(page(name, { data: { tablet }, guard: { sure: "sound_again" } }), /Sound the sirens\?[\s\S]*data-do="press" data-value="sound_again"/);
+  }
+  for (const name of ["break_in", "quiet", "urgent", "off"]) assert.ok(!/>Sound the sirens</.test(page(name)), name);
+  const stopped = contextOf("stopped");
+  assert.match(alarmView(stopped, ""), /No, sound the sirens/);
+  stopped.guard.data.incident.can_sound = false;
+  assert.ok(!/sound the sirens/i.test(alarmView(stopped, "") + lookoutPage(stopped)));
+});
+
+test("an alert about inside is ended by whoever it was, not by It’s fine", () => {
+  assert.match(lookoutPage(contextOf("inside")), /data-do="was_me"/);
+  assert.ok(!lookoutPage(contextOf("inside")).includes("It’s fine"));
+  assert.match(lookoutPage(contextOf("inside", { guard: { sure: "its_me" } })), /data-do="press" data-value="its_me"/);
+  const code = { press: "its_me", count: 0, error: null, busy: false };
+  for (const tablet of [true, false]) assert.match(lookoutPage(contextOf("inside", { data: { tablet }, guard: { code } })), /Enter your code to end this alert/);
+  assert.deepEqual(purpose(scene("inside", NOW), code), { press: "its_me" });
+});
+
+test("the test and the devices say what is known", () => {
+  const says = (data, name = "quiet") => lookoutPage(contextOf(name, { data })).match(/class="about">([\s\S]*?)<\/div>/)[1].replace(/<[^>]*>/g, " ");
+  assert.match(says({ tested_at: Date.UTC(2026, 4, 3, 12) / 1000 }), /Every device is answering +14 devices\. Last tested on Sunday 3 May\./);
+  assert.match(says({ tested_at: null, devices: 1 }), /1 device\. Not tested yet/);
+  assert.ok(!/answering/.test(says({ devices: 0, tested_at: null })));
+  assert.match(says({ tested_at: null }, "problem"), /1 thing needs attention[\s\S]*Not tested yet/);
+});
+
+test("a code is gone from memory as soon as it is sent", async () => {
+  const sent = [];
+  let answer;
+  const page = { _hass: { callWS: (message) => { sent.push(message.code); return new Promise((yes, no) => { answer = { yes, no }; }); } }, _draw() {}, _say() {} };
+  const guard = new Guard(page, { within: (each) => each });
+  guard.view.data = scene("break_in", NOW);
+  const type = () => { for (const value of "2468") guard.do_digit({ value }); return guard.do_send_code(); };
+  const kept = () => inspect({ ...guard, page: null }, { depth: 6 }).includes("2468");
+  let sending = type();
+  assert.ok(!kept());
+  answer.yes({});
+  await sending;
+  assert.ok(!kept());
+  sending = type();
+  answer.no(Object.assign(new Error("No"), { code: "wrong_code" }));
+  await sending;
+  assert.ok(!kept());
+  assert.deepEqual(sent, ["2468", "2468"]);
+  assert.equal(guard.view.code.error, "Wrong code. Try again");
+  // The server lets the person who stopped the sirens finish without the code, even if its message came first.
+  const stopped = contextOf("stopped", { guard: { code: { count: 4, busy: true } } });
+  assert.match(alarmView(stopped, ""), /Yes, turn Lookout off/);
+  guard.close();
 });
 
 test("the siren button names its area when there is more than one", () => {
@@ -194,6 +252,7 @@ test("the timeline: kinds, filters, window, modes and what shows first", () => {
   assert.equal(span.to - span.from, 12 * HOUR * 1000);
   const [night] = modeSpans(events, span, NOW * 1000, "night", true);
   assert.equal(night.mode, "night");
+  assert.deepEqual(modeSpans([{ key: "mode", at: NOW - 7200, mode: "away", text: "Turned to something" }, { key: "mode", at: NOW - 3600, mode: "off", text: "" }], span, NOW * 1000, "off", true).map((each) => each.mode), ["away", "off"]);
   assert.ok(night.left > 0 && night.left + night.width < 100);
   assert.deepEqual(modeSpans([], span, NOW * 1000, "away", true).map((each) => each.mode), ["away"]);
   assert.equal(chosen(filtered(events, "all", areas), null).level, "lingering");

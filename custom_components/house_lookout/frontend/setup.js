@@ -178,11 +178,15 @@ function areaPage(context, area) {
     ${car ? "" : spots}
     ${list("cameras", "Which camera shows it?", area.cameras.length > 1 ? "For live pictures and alerts. The first is the main one." : "For live pictures and alerts.", "Add a camera")}
     ${list("lights", "Which lights come on?", "Only at night or when it’s dark.", "Add a light")}
-    ${field("when", "When is it watched?", "", choice(setup, `${path}/when`, "When is it watched?", [["both", "Night and Away"], ["night", "Night only"], ["away", "Away only"]], area.when))}
+    ${field("when", "When is it watched?", "", choice(setup, `${path}/when`, "When is it watched?", [["both", "Night and Away"], ["night", "Night only"], ["away", "Away only"]], area.when, nightWarning(area, setup.draft)))}
     ${asks(area, "hand_siren") ? field("hand_siren", "Can a siren sound here?", "Outside, a siren never sounds by itself.", choice(setup, `${path}/hand_siren`, "Can a siren sound here?", [[true, "When I hold the button"], [false, "Never"]], area.hand_siren)) : ""}
     ${asks(area, "hand_siren") && area.hand_siren ? field("sirens", "Which siren?", "Only for this area.", sounds(context, `${path}/sirens`, "sirens", "Add a siren or speaker")) : ""}`}`;
   return `<div class="scard">${main}</div>${times ? more(setup, car ? "Its own times, and sensors near the car" : "Its own times", `${car ? spots : ""}${times}`) : ""}`;
 }
+
+/** Without a sensor upstairs, nothing tells someone who lives here from someone who broke in. */
+const nightWarning = (area, draft) => (area.kind === "inside" && ["both", "night"].includes(area.when) && !draft.upstairs.length && area.movement.length + area.people.length
+  ? "Without a sensor upstairs, going downstairs at night will set off an alert. Add one under Night and Away, or watch this area only when you’re away." : "");
 
 function soundStep(context) {
   const { setup } = context.ui;
@@ -272,7 +276,7 @@ function strictStep(context) {
     ${field("first", "Alert me after", "A notification, and the speaker at night.", stepper("first", "Alert me after", draft.first, duration(draft.first)))}
     ${field("second", "Make it urgent after", "Gets past silent mode and flashes the lights.", stepper("second", "Make it urgent after", draft.second, duration(draft.second)))}
     ${field("signs", "Before sirens sound by themselves", "", choice(setup, "signs", "Before sirens sound by themselves", [[2, "Two signs"], [1, "One sign"]], draft.signs, draft.signs === 2 ? "Two different devices must agree, such as a door opening and then movement. One sign alone only alerts your phone." : "Faster, but one faulty sensor could set the sirens off."))}
-    ${field("movers", "Pets or a robot vacuum?", "Anything that moves around inside by itself.", choice(setup, "movers", "Pets or a robot vacuum?", [[true, "Yes"], [false, "No"]], draft.movers, draft.movers ? "Movement alone never sounds a siren. A door, or a sensor that spots people, has to agree." : ""))}
+    ${field("movers", "Pets or a robot vacuum?", "Anything that moves around inside by itself.", choice(setup, "movers", "Pets or a robot vacuum?", [[true, "Yes"], [false, "No"]], draft.movers, draft.movers ? "Movement alone never sounds a siren or wakes anyone. A door, or a sensor that spots people, has to agree." : ""))}
     ${field("practice", "Practice", "Shows you what it would have done.", choice(setup, "practice/on", "Practice", [[true, `On, for ${plural(days, "day")}`], [false, "Off"]], on, on ? `You get alerts, but no siren can sound by itself.${ends}` : "Sirens can sound by themselves."))}
     ${canOffer(options, "ai") || draft.ai.on ? field("ai", "AI picture check", "Uses an AI service in Home Assistant.", `${choice(setup, "ai/on", "AI picture check", [[false, "Off"], [true, "On"]], draft.ai.on, draft.ai.on ? "Sends pictures to the service you choose. Describes them, and can make an alert quieter. It can never start an alarm." : "Nothing is sent anywhere.")}${draft.ai.on ? `<div class="sgap">${entities(context, "ai/ref", "ai", "Choose a service")}</div>` : ""}`) : ""}</div>
     ${more(setup, "Length of practice and days of history", `${field("practice_days", "How long to practise", "You can stop sooner.", stepper("practice/days", "How long to practise", days, plural(days, "day")))}

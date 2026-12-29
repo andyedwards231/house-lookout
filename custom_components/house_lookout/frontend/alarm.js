@@ -28,15 +28,20 @@ export const needsCode = (data) => Boolean(data?.needs_code && data.code_set);
 const MODES = { off: "Off", night: "Night", away: "Away" };
 export const modeName = (mode) => MODES[mode] ?? "Lookout";
 
+/** Whether the keypad was opened from the page, not by an alarm. */
+export const boxed = (code) => Boolean(code?.mode || code?.press);
+
 /** What the code would do now. Typed numbers are kept if a countdown becomes a break-in. */
 export function purpose(data, code) {
   if (code?.mode) return { mode: code.mode };
+  if (code?.press) return { press: code.press };
   return { press: { entry: "its_me", warning: "its_me", break_in: "stop", checking: "all_ok" }[data?.level] ?? null };
 }
 
 function question(data, code) {
   if (code.mode === "off") return `Enter your code to turn ${modeName(data.mode)} off`;
   if (code.mode) return `Enter your code to change to ${modeName(code.mode)}`;
+  if (code.press) return "Enter your code to end this alert";
   if (data.level === "break_in") return data.sirens ? "Enter your code to stop the sirens" : "Enter your code to stop the alarm";
   return data.level === "checking" ? "Enter your code to turn Lookout off" : "Enter your code";
 }
@@ -53,6 +58,13 @@ export function keypad(data, code) {
     <button type="button" class="ok" data-do="send_code" ${count < LEAST || busy ? "disabled" : ""}>${busy ? "Checking…" : "OK"}</button></div>`;
 }
 
+/** Sirens that are quiet now but could sound. Always asks first. */
+export function soundSirens(data, guard, tone = "hot") {
+  if (!data.incident?.can_sound || data.sirens) return "";
+  if (guard.sure !== "sound_again") return `<button type="button" class="btn ${tone}" data-do="sure" data-value="sound_again" ${guard.busy ? "disabled" : ""}>Sound the sirens</button>`;
+  return `<span class="ask-siren" role="group" aria-label="Sirens"><b>Sound the sirens?</b><button type="button" class="btn hot" data-do="press" data-value="sound_again" ${guard.busy ? "disabled" : ""}>Yes, sound them</button><button type="button" class="btn plain" data-do="unsure">No</button></span>`;
+}
+
 /** Someone who doesn't need the code still has to mean it. */
 function confirm(data, guard) {
   const { press } = purpose(data);
@@ -67,7 +79,7 @@ function confirm(data, guard) {
 function checking(data, guard) {
   return `<div class="choice"><h2>Is everything OK?</h2><p>${modeName(data.mode)} stays on until you turn it off here.</p>
     <button type="button" class="yes" data-do="all_ok" ${guard.busy ? "disabled" : ""}>Yes, turn Lookout off</button>
-    <button type="button" class="no" data-do="press" data-value="sound_again" ${guard.busy ? "disabled" : ""}>No, sound the sirens</button></div>`;
+    ${data.incident?.can_sound ? `<button type="button" class="no" data-do="press" data-value="sound_again" ${guard.busy ? "disabled" : ""}>No, sound the sirens</button>` : ""}</div>`;
 }
 
 /* ---------- The screen ---------- */
@@ -106,16 +118,17 @@ export function alarmView({ guard, server, zone }, picture) {
     : '<div class="count"><div><span>Time is up.</span></div></div>';
   const times = (data.incident?.times ?? []).slice(-3);
   const steps = count === null && times.length ? `<div class="steps">${times.map((each) => `<span><b>${clock(each.at * 1000, zone)}</b>${esc(each.text)}</span>`).join("")}</div>` : "";
-  const panel = stage === "checking" && !guard.code ? checking(data, guard) : needsCode(data) ? `${keypad(data, guard.code ?? { count: 0 })}${stage === "checking" ? '<button type="button" class="other slim" data-do="cancel_code">Go back</button>' : ""}` : confirm(data, guard);
+  const sound = stage === "break_in" && guard.live ? soundSirens(data, guard, "plain") : "";
+  const panel = stage === "checking" && !(guard.code && needsCode(data)) ? checking(data, guard) : needsCode(data) ? `${keypad(data, guard.code ?? { count: 0 })}${stage === "checking" ? '<button type="button" class="other slim" data-do="cancel_code">Go back</button>' : ""}` : confirm(data, guard);
   return `<div class="alarm ${stage}" role="dialog" aria-label="Lookout alarm" tabindex="-1">
-    <div class="told"><div class="said"><div><h1>${esc(data.headline)}</h1><p>${esc(sub)}</p></div>${canPutAside(data, guard) ? '<button type="button" class="aside" data-do="aside">Put aside</button>' : ""}</div>${middle}${count === null ? picture : ""}${steps}</div>
+    <div class="told ${sound ? "asks" : ""}"><div class="said"><div><h1>${esc(data.headline)}</h1><p>${esc(sub)}</p></div>${canPutAside(data, guard) ? '<button type="button" class="aside" data-do="aside">Put aside</button>' : ""}</div>${middle}${count === null ? picture : ""}${steps}${sound}</div>
     <div class="panel">${panel}</div></div>`;
 }
 
 /** Said once by a screen reader for each stage. The seconds are never read out. */
 export const announce = ({ guard }) => {
   const stage = guard.data && alarmStage(guard.data, guard);
-  return stage && stage !== "done" ? `${guard.data.headline}. ${stage === "checking" ? "Is everything OK?" : needsCode(guard.data) ? `${question(guard.data, {})}.` : "Say if it is you."}` : "";
+  return stage && stage !== "done" ? `${guard.data.headline}. ${stage === "checking" ? "Is everything OK?" : needsCode(guard.data) ? `${question(guard.data, {})}.` : "Say if it is you."}${guard.live ? "" : " Lost touch with Home Assistant."}` : "";
 };
 
 /** The way back to an alarm that was put aside, on every page. */
