@@ -116,7 +116,10 @@ def test_says_no_more_than_is_known():
     )
     words = wording.message("break_in", {}, HALL)
     assert "sirens" not in (words.message + words.speech).lower()
-    assert "The sirens are on." in wording.message("break_in", {"sirens": True}, HALL).message
+    assert (
+        "Lookout has turned on the sirens."
+        in wording.message("break_in", {"sirens": True}, HALL).message
+    )
 
 
 def test_entity_ids_are_never_shown():
@@ -298,7 +301,7 @@ def test_the_rules_send_what_the_sentences_need():
     assert told["left_open"].startswith("Bay window is open")
     assert "within 45 seconds" in told["entry"] and "within 30 seconds" in told["warning"]
     assert told["warning"].startswith("Back door opened, and no code")
-    assert "The sirens are on" in told["break_in"]
+    assert "Lookout has turned on the sirens" in told["break_in"]
     assert told["lingering"].startswith("Something is moving on the driveway")
     assert told["fault"].startswith("Camera isn’t working")
     assert lines["all_ok"] == "“Everything’s OK” was used by Sam" and "left" in lines

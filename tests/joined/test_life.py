@@ -124,7 +124,7 @@ async def test_a_break_in(home):
     assert home.hass.states.get("siren.hall").state == "on"
     assert home.hass.states.get("switch.bell").state == "on"
     assert home.hass.states.get("siren.outside").state == "off"
-    assert "The sirens are on." in home.sent[-1]["message"]
+    assert "Lookout has turned on the sirens." in home.sent[-1]["message"]
     page = home.lookout.page(home.users["tablet"])
     assert page["headline"] == "Possible break-in" and page["needs_code"]
     assert page["sirens"]["area"] is None and page["incident"]["can_sound"]

@@ -389,8 +389,11 @@ class Siren:
         accepted = 0
         key = f"siren_off:{self.entity_id}"
         while (spent := loop.time() - began) < _OFF_GIVE_UP:
-            accepted += await self._send_off(tries)
-            tries += 1
+            # Home Assistant says nothing when it drops a command to a device that isn't there.
+            there = self._state_known
+            sent = await self._send_off(tries)
+            accepted += sent and there
+            tries += there
             pause = _OFF_EVERY[min(tries, len(_OFF_EVERY)) - 1]
             if spent > _OFF_PATIENT:
                 pause = _OFF_SLOWLY

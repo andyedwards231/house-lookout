@@ -53,6 +53,7 @@ class Code:
         self._hass = hass
         self._store = _store(hass)
         self._saved: tuple[bytes, bytes] | None = None  # Salt and hash.
+        self.damaged = False  # There was a code, and it can't be used.
         self._tries: dict[str, tuple[int, float, float]] = {}  # Wrong, wait until, last try.
         self._busy = asyncio.Lock()
 
@@ -67,6 +68,7 @@ class Code:
             if saved := await self._store.async_load():
                 self._saved = bytes.fromhex(saved["salt"]), bytes.fromhex(saved["hash"])
         except HomeAssistantError, KeyError, TypeError, ValueError:
+            self.damaged = True
             _LOGGER.error("The saved code can't be used. Set a new one in Setup.")
 
     async def async_set(self, code: Any) -> None:
@@ -78,6 +80,7 @@ class Code:
             hashed = await self._hass.async_add_executor_job(_hash, code, salt)
             await self._store.async_save({"salt": salt.hex(), "hash": hashed.hex()})
             self._saved = salt, hashed
+            self.damaged = False
         self._tries.clear()
 
     async def async_check(self, account: str, code: Any) -> bool:

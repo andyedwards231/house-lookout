@@ -30,6 +30,7 @@ _EVENT = "mobile_app_notification_action"
 _PREFIX = "HOUSE_LOOKOUT"
 _SEND = 15  # Seconds a phone's push service has. mobile_app itself allows 10.
 _TRIES = 3  # For an urgent alert.
+_LOOK_FOR, _LOOK_EVERY = 180, 2  # Seconds, for a phone that isn’t there as Home Assistant starts.
 _PICTURE_LASTS = timedelta(hours=24)
 
 # An iPhone must be unlocked for these. Android opens the page for them instead.
@@ -165,22 +166,41 @@ class Phones:
         words = wording.message(tell.key, wording.named(tell.params, self._name_of), as_area(area))
         picture = self._signed_picture(tell, area)
         for device_id in self._chosen(tell):
-            if (phone := self._find(device_id)) is None:
-                text = f"{self._phone_name(device_id)} can’t be reached. Open the Home Assistant app on it."
-                self.faults.bad(f"phone:{device_id}", text)
-                continue
-            data = self._apple(tell, area) if phone.apple else self._android(tell)
-            data["tag"] = _tag(tell)
-            if picture:
-                data["image"] = picture
-            if actions := self._buttons(tell, phone):
-                data["actions"] = actions
-            message = {"title": words.title, "message": words.message, "data": data}
-            tries = _TRIES if tell.urgent else 1
             incident = tell.incident or ""
             if incident:
                 self._told.setdefault(incident, set()).add(device_id)
-            self._start(incident, self._send(phone, message, tries))
+            if phone := self._find(device_id):
+                self._start(incident, self._send_to(phone, tell, words, area, picture))
+                continue
+            text = f"{self._phone_name(device_id)} can’t be reached. Open the Home Assistant app on it."
+            self.faults.bad(f"phone:{device_id}", text)
+            if tell.urgent:
+                self._start(incident, self._send_later(device_id, tell, words, area, picture))
+
+    def _send_to(
+        self,
+        phone: _Phone,
+        tell: Tell,
+        words: wording.Words,
+        area: dict[str, Any],
+        picture: str | None,
+    ) -> Any:
+        data = self._apple(tell, area) if phone.apple else self._android(tell)
+        data["tag"] = _tag(tell)
+        if picture:
+            data["image"] = picture
+        if actions := self._buttons(tell, phone):
+            data["actions"] = actions
+        message = {"title": words.title, "message": words.message, "data": data}
+        return self._send(phone, message, _TRIES if tell.urgent else 1)
+
+    async def _send_later(self, device_id: str, *what: Any) -> None:
+        """Keep looking for a phone. Home Assistant may still be starting."""
+        for _ in range(_LOOK_FOR // _LOOK_EVERY):
+            await asyncio.sleep(_LOOK_EVERY)
+            if phone := self._find(device_id):
+                await self._send_to(phone, *what)
+                return
 
     def _phone_name(self, device_id: str) -> str:
         device = dr.async_get(self.hass).async_get(device_id)

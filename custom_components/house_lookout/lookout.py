@@ -74,9 +74,11 @@ _SAVE = 0.5  # The sirens' own list waits for the disk too, so together it stays
 _SAVE_LATER = 10
 _ROUTINE = timedelta(seconds=15)
 _PAGES = 0.5  # At most twice a second.
+_FAULTS = 10  # Seconds. Long enough for everything on one hub to be noticed.
 _DOORS = (
     "entry",
     "door_no_code",
+    "keeps_opening",
     "warning",
     "left_open",
     "went_out",
@@ -139,6 +141,9 @@ class Lookout:
         self._saver: asyncio.Task[None] | None = None
         self._save_due = False
         self._timer: asyncio.TimerHandle | None = None
+        self._new_faults: dict[str, Tell] = {}
+        self._fault_timer: asyncio.TimerHandle | None = None
+        self._early: list[tuple[Tell, wording.Words]] = []  # Before the event entity was there.
         self._listeners: list[Callable[[bool], None]] = []
         self._alert_listeners: list[Callable[[Tell, wording.Words], None]] = []
         self._shown: tuple[str, str] = ("", "")  # The mode and level pages were last sent.
@@ -181,10 +186,10 @@ class Lookout:
         self.presence.stop()
         self.routine.stop()
         self.phones.async_stop()
-        for timer in (self._timer, self._show_timer):
+        for timer in (self._timer, self._show_timer, self._fault_timer):
             if timer:
                 timer.cancel()
-        self._timer = self._show_timer = None
+        self._timer = self._show_timer = self._fault_timer = None
         for listener in tuple(self._listeners):
             listener(True)
         self._listeners.clear()
@@ -233,18 +238,17 @@ class Lookout:
         self._use_settings()
         now = self.now()
         same = self._followed == self._to_follow()
-        self._carry_out(self.engine.reconfigure(self._config(now), now), True)
-        if same:
-            self.watch.again()
-        else:
+        if not same:
             self.watch.stop()
             self.presence.stop()
             self._follow_devices()
-            self.failed = {
-                device: failure
-                for device, failure in self.failed.items()
-                if self.watch.follows(device)
-            }
+        known, doors = self.watch.known(), self.watch.doors()
+        self.failed = {device: each for device, each in self.failed.items() if device in known}
+        self._new_faults = {d: tell for d, tell in self._new_faults.items() if d in known}
+        self._carry_out(self.engine.reconfigure(self._config(now), now, known, doors), True)
+        if same:
+            self.watch.again()
+        else:
             self._start_following()
         self.routine.new_settings()
         self._changed()
@@ -302,7 +306,36 @@ class Lookout:
         if isinstance(event, Device):
             self._device(event)
         soon = isinstance(event, (SetMode, Pressed, Arrived))
-        self._carry_out(self.engine.handle(event, self.now()), soon)
+        actions = self.engine.handle(event, self.now())
+        if isinstance(event, Device):
+            actions = self._gather_faults(event, actions)
+        self._carry_out(actions, soon)
+
+    def _gather_faults(self, event: Device, actions: list[Action]) -> list[Action]:
+        """Keep alerts about devices back a moment, so ten that stop together are one alert."""
+        if event.ok:
+            self._new_faults.pop(event.device, None)
+        rest = []
+        for action in actions:
+            if isinstance(action, Tell) and action.key == "fault":
+                self._new_faults[event.device] = action
+            else:
+                rest.append(action)
+        if self._new_faults and self._fault_timer is None:
+            self._fault_timer = self.hass.loop.call_later(_FAULTS, self._tell_faults)
+        return rest
+
+    @callback
+    def _tell_faults(self) -> None:
+        self._fault_timer = None
+        faults, self._new_faults = list(self._new_faults.values()), {}
+        if not faults:
+            return
+        areas = {fault.area for fault in faults}
+        names = list(dict.fromkeys(fault.params["name"] for fault in faults))
+        params = {"name": names[0]} if len(names) == 1 else {"names": names}
+        area = areas.pop() if len(areas) == 1 else None
+        self.tell(replace(faults[-1], mode=self.mode, area=area, params=params))
 
     @callback
     def set_mode(self, mode: Mode, by: str = "", automatic: bool = False) -> None:
@@ -489,6 +522,8 @@ class Lookout:
             self.memo["alerted"] = tell.incident
             self.memo["alerts"] = self.memo.get("alerts", 0) + 1
         words = wording.message(tell.key, tell.params, as_area(self._area(tell.area)))
+        if not self._alert_listeners:
+            self._early = [*self._early[-9:], (tell, words)]
         for listener in tuple(self._alert_listeners):
             listener(tell, words)
 
@@ -562,6 +597,18 @@ class Lookout:
         ]
         if self.store.damaged:
             found.append({"id": "settings", "text": self.store.damaged, "since": None})
+        if self.code.damaged and not self.code.is_set:
+            text = "The code can’t be read, so only an administrator can turn Lookout off. Set a new one in Setup."
+            found.append({"id": "code", "text": text, "since": None})
+        found += [
+            {
+                "id": f"blocked-{device}",
+                "text": f"{self.watch.name(device)} has noticed someone for a long time. Until it "
+                "stops, only the doors are watched at night, not movement inside.",
+                "since": None,
+            }
+            for device in self.view()["blocked"]
+        ]
         found += [*self._problems.values(), *self.watch.problems, *self.presence.problems]
         return found + self._tested
 
@@ -691,7 +738,10 @@ class Lookout:
 
     @callback
     def async_listen_alerts(self, listener: Callable[[Tell, wording.Words], None]) -> CALLBACK_TYPE:
-        """Call back with every alert and its words."""
+        """Call back with every alert and its words, first with any from before this started."""
+        early, self._early = self._early, []
+        for tell, words in early:
+            self.hass.loop.call_soon(listener, tell, words)
         return _listen(self._alert_listeners, listener)
 
     @callback
@@ -777,6 +827,9 @@ class Lookout:
         if memory is not None and memory.get("mode") != mode:
             text = "Lookout lost track after a restart, so it was turned off. Turn it on again."
             self._problem("memory", text)
+            if self.settings["finished"]:
+                # Whoever turned it on thinks it's guarding them.
+                actions.append(Tell("lost_track", Level.URGENT, Mode.OFF, urgent=True))
         return actions
 
 

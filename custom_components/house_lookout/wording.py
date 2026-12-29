@@ -90,6 +90,12 @@ _MESSAGES: dict[str, tuple[str, str, str]] = {
         "Nobody put in the code. Check the cameras now.",
         "{Name} was opened and nobody put in the code. Check the cameras now.",
     ),
+    "keeps_opening": (
+        "{Name} keeps opening",
+        "Nobody has come in, so it may not be shut properly. Lookout won’t tell you each time, "
+        "but it will if something moves inside.",
+        "",
+    ),
     # Someone who just came home was seen inside, and no door was noticed.
     "entry_inside": (
         "Movement {place}",
@@ -154,8 +160,9 @@ _MESSAGES: dict[str, tuple[str, str, str]] = {
         "",
     ),
     "fault": (
-        "{Name} isn’t working",
-        "It has stopped answering, so Lookout can’t use it. Check its battery and its connection.",
+        "{Name} {isnt} working",
+        "{It} {has} stopped answering, so Lookout can’t use {them}. Check the {batteries} and the "
+        "connection.",
         "",
     ),
     "low_battery": (
@@ -168,6 +175,17 @@ _MESSAGES: dict[str, tuple[str, str, str]] = {
         "Something had been noticed{where} just before it restarted. The sirens are off. Check "
         "the cameras now.",
         "Lookout restarted during an alert. Please check your phone.",
+    ),
+    "lost_track": (
+        "Lookout was turned off",
+        "It couldn’t read what it remembered after a restart. Open Lookout and turn it on again.",
+        "",
+    ),
+    "still_on": (
+        "Lookout is still on",
+        "Nobody said if everything is OK. If you’re in, turn it off, or moving around may sound "
+        "the sirens again.",
+        "",
     ),
     "everyone_out": (
         "Everyone is out",
@@ -200,6 +218,7 @@ _HISTORY: dict[str, str] = {
     "entry_inside": "Movement {place}. Waiting for the code",
     "door_no_code": "{Name} opened and no code was put in",
     "door_no_code_inside": "Movement {place} and no code was put in",
+    "keeps_opening": "{Name} opened again, and nobody was seen",
     "opened": "{Name} opened",
     "went_out": "{Name} opened from inside. Someone went out",
     "came_back": "{Name} opened again. Someone came back in",
@@ -239,7 +258,9 @@ _HISTORY: dict[str, str] = {
 }
 
 # What stands in when an action brings no name for a device.
-_NAMELESS = dict.fromkeys(("entry", "door_no_code", "left_open", "went_out", "came_back"), "A door")
+_NAMELESS = dict.fromkeys(
+    ("entry", "door_no_code", "keeps_opening", "left_open", "went_out", "came_back"), "A door"
+)
 
 _INSIDE = {"one_sign", "moving_inside", "more_inside", "pet_or_person"}
 _ON = {
@@ -362,7 +383,7 @@ def _values(key: str, params: Mapping[str, Any], area: Area | None) -> dict[str,
         name = _NAMELESS.get(key) or (the(area.name) if area else "a device")
     names = params.get("names")
     several = isinstance(names, (list, tuple)) and name == _text({"names": names}, "names")
-    several = several and len(names) > 1
+    several = several and sum(isinstance(each, str) for each in names) > 1  # Some have no name.
     by = _text(params, "by", "who")
     mode = params.get("mode")
     return {
@@ -381,6 +402,10 @@ def _values(key: str, params: Mapping[str, Any], area: Area | None) -> dict[str,
         "soon": f"within {how_long(lasted)}" if lasted else "now",
         "inside": f"inside, {where}" if where else "inside",
         "is": "are" if several else "is",
+        "isnt": "aren’t" if several else "isn’t",
+        "has": "have" if several else "has",
+        "them": "them" if several else "it",
+        "batteries": "batteries" if several else "battery",
         "was": "were" if several else "was",
         "it": "they" if several else "it",
         "It": "They" if several else "It",
@@ -388,7 +413,7 @@ def _values(key: str, params: Mapping[str, Any], area: Area | None) -> dict[str,
         "By": _capital(by) if by else "Someone",
         "who": f", {by}" if by else "",
         "mode": MODES.get(mode, "another setting"),
-        "sirens": " The sirens are on." if params.get("sirens") is True else "",
+        "sirens": " Lookout has turned on the sirens." if params.get("sirens") is True else "",
     }
 
 

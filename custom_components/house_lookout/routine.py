@@ -110,10 +110,21 @@ class Routine:
                 return
             self._lookout.set_mode(Mode.NIGHT, automatic=True)
         elif mode is Mode.NIGHT:
-            self._lookout.set_mode(Mode.OFF, automatic=True)
+            then = Mode.AWAY if self._left_at_night() else Mode.OFF
+            self._lookout.set_mode(then, automatic=True)
             if self._lookout.mode is Mode.NIGHT:
                 return  # The rules won't during an alarm. Try again later.
         self.saved["night"] = wanted
+
+    def _left_at_night(self) -> bool:
+        """Whether everyone went out while Night was on, and nothing has moved indoors since."""
+        out_at = self.saved.get("out_at")
+        return bool(
+            self._lookout.settings["away_on"] == "auto"
+            and self.saved.get("out")
+            and out_at
+            and self._lookout.view()["moved"] < out_at
+        )
 
     @callback
     def mode_changed(self, mode: Mode, now: float) -> None:
@@ -144,11 +155,13 @@ class Routine:
         # Once for each time they go out. A restart says it again.
         if not out or self.saved.get("out"):
             return
-        self.saved["out"] = True
+        self.saved |= {"out": True, "out_at": self._lookout.now()}
         self._record("everyone_out")
         how = self._lookout.settings["away_on"]
         if self._lookout.mode is Mode.AWAY or how == "hand":
             return
+        if how == "auto" and self._lookout.mode is Mode.NIGHT:
+            return  # A phone can lose its place at night, and Away has no patience with whoever is up.
         if how == "auto":
             self._lookout.set_mode(Mode.AWAY, automatic=True)
         else:

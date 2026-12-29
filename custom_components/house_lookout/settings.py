@@ -314,6 +314,9 @@ def _checked(schema: vol.Schema, value: Any) -> Settings:
     ):
         if times["second"] <= times["first"]:
             raise SettingsError(f"{name}: the second alert must come after the first.")
+    night = settings["night_on"]
+    if night["how"] == "time" and night["from"] == night["to"]:
+        raise SettingsError("Night can’t start and end at the same time.")
     return settings
 
 

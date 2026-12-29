@@ -39,7 +39,9 @@ class Engine:
     def start(
         self, now: float
     ) -> list[Action]: ...  # Once after a restart. First action is SirenOff if sirens may be on.
-    def reconfigure(self, config: Config, now: float) -> list[Action]: ...
+    def reconfigure(
+        self, config: Config, now: float, devices: set[str], doors: dict[str, set[str]]
+    ) -> list[Action]: ...  # devices: every name an event may use. doors: those of each area.
     def memory(self) -> dict: ...  # JSON. Enough to carry on after a restart.
     def view(self, now: float) -> dict: ...  # Part 4.
 ```
@@ -115,6 +117,13 @@ These replace whatever above says otherwise.
 
 12. **Cats taken for people.** With `movers` on, only two different devices that each see a person confirm someone inside. One of them alone still makes `one_sign`.
 13. Someone may be out: going out while Lookout is Off counts for rule 10 too. While someone may be out, or was downstairs within 60 s, a door countdown gets the warning before a break-in. Coming back through a door left open gets a countdown first.
+14. **A door that opens by itself.** After `door_no_code` with nothing seen inside, the same door opening again within 2 hours of its last opening gives no countdown and no urgent alert. The first time makes a quiet Tell `keeps_opening`. Movement inside within 300 s of an opening starts the countdown, and at Night there is a warning before the sirens. It's forgotten when the mode changes or ITS_ME is used.
+15. **Stuck sensors.** An inside device that has seen someone for over 30 minutes without a break says nothing about who opened a door. `view()["blocked"]` names those that have kept inside from being watched at Night for 2 hours, and the page lists them.
+16. **New settings** say which devices and doors are still followed, and everything about the others is forgotten. A door that was open before anyone looked sends `Opened(False)` when it closes.
+17. **Faults.** The parts of a device get 60 s after its first sign of life before they are judged. Alerts about devices wait 10 s, and go out as one.
+18. **Automatic Away never replaces Night.** When Night ends and everyone is still out, Away comes on instead of Off, but only if nothing has moved indoors since they left.
+19. **Nobody answered "Is everything OK?"** When CHECKING ends by itself, a quiet Tell `still_on` says Lookout is still on.
+20. **After a restart** an urgent alert keeps looking for its phones for 3 minutes. If what was remembered can't be read, Lookout is Off and an urgent Tell `lost_track` says so.
 
 **How often people may be disturbed.** In the pretend months, with upstairs sensors and everyone behaving normally: no sirens, and at most about 3 urgent alerts a month, with or without pets. Every urgent alert left over must be one a person would agree with.
 

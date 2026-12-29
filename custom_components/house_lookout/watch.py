@@ -31,6 +31,7 @@ from .settings import (
 
 _CHECK = timedelta(seconds=5)
 _LOST = 20  # A sensor that goes silent for longer isn't seeing anyone any more.
+_RETURNING = 60  # The parts of a device come back one by one.
 _SEES = ("people", "movement", "upstairs")
 _GUARDS = (*_SEES, "opens", "cameras", "sirens")  # Whose silence people must hear about.
 
@@ -103,6 +104,7 @@ class Watch:
         self._startup = Startup(hass)
         self._ready = False
         self._ok: dict[str, bool] = {}
+        self._back: dict[str, float] = {}  # When a device began to answer again.
         self._stops: list[CALLBACK_TYPE] = []
         # Devices that answer but have said nothing yet. Too ordinary for an alert.
         self.problems: list[dict[str, Any]] = []
@@ -132,9 +134,22 @@ class Watch:
         """How many devices are followed."""
         return len({sensor.device for sensor in self._sensors.values()})
 
-    def follows(self, device: str) -> bool:
-        """Whether a device from an event is still one of those chosen."""
-        return any(device in (sensor.key, sensor.device) for sensor in self._sensors.values())
+    def known(self) -> set[str]:
+        """Everything an event can call the devices that are followed."""
+        return {
+            name
+            for sensor in self._sensors.values()
+            for name in (sensor.key, sensor.device, sensor.door)
+            if name
+        }
+
+    def doors(self) -> dict[str, set[str]]:
+        """What Opened calls the doors of each area."""
+        found: dict[str, set[str]] = {}
+        for sensor in self._sensors.values():
+            for area in sensor.opens:
+                found.setdefault(area, set()).add(sensor.door)
+        return found
 
     def sees(self, area: str) -> bool | None:
         """Whether a person is seen in an area now. False is only movement, None is nothing."""
@@ -203,6 +218,10 @@ class Watch:
             if sensor.unseen:
                 return
         if not on:
+            if sensor.unseen and not sensor.on:
+                # The rules may remember it as open, and would miss the next time it opens.
+                for area in sensor.opens:
+                    self._tell(Opened(area, sensor.door, False))
             sensor.unseen = sensor.lost = False
         if on != sensor.on:
             sensor.on = on
@@ -262,11 +281,18 @@ class Watch:
         for device, sensors in devices.items():
             silent = [sensor for sensor in sensors if sensor.silent_since is not None]
             failed = [sensor for sensor in silent if self._failed(sensor, now)]
+            for sensor in failed:
+                if sensor.on:  # The rules forget it now, so if it's on later nobody saw it.
+                    sensor.on, sensor.unseen = False, True
             if len(failed) == len(sensors):
                 self._tell_ok(device, sensors[0], False)
                 continue
             if len(silent) < len(sensors):
+                if self._ok.get(device) is False:
+                    self._back[device] = now
                 self._tell_ok(device, sensors[0], True)
+            if now - self._back.get(device, 0) < _RETURNING:
+                continue
             if len(sensors) == 1:
                 continue
             # Part of a device failed. The rest of it still counts.

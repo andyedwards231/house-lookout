@@ -5,6 +5,7 @@
   "after_dependencies": [
     "history",
     "map_tiles",
+    "mobile_app",
     "recorder"
   ],
   "codeowners": [],

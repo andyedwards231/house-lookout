@@ -17,6 +17,7 @@ class On:
 
     person: bool = False
     counts: bool = True  # False when it was already on as the mode was turned on.
+    at: When = 0.0
 
 
 @dataclass(slots=True)
@@ -49,6 +50,7 @@ class Inner:
     arrived: bool = False  # Someone has just come home, so it never ends in sirens.
     trap: bool = False  # A door opened with no code: movement inside is a break-in.
     roused: bool = False  # Movement upstairs since the door opened.
+    loose: bool = False  # The door had been opening by itself.
     one_sign: bool = False
     more: bool = False  # One more device since a resident got up. They may sound the sirens.
     seen: list[str] = field(default_factory=list)  # Inside devices that saw it.
@@ -82,6 +84,15 @@ class Out:
 
 
 @dataclass(slots=True)
+class Loose:
+    """A door that opened by itself, as far as anyone can tell. It may do so all night."""
+
+    at: When  # When it last opened.
+    area: str
+    again: bool = False  # It has opened since the alert about it.
+
+
+@dataclass(slots=True)
 class State:
     now: When
     mode: Mode = Mode.OFF
@@ -107,6 +118,7 @@ class State:
     car_hold_until: When | None = None
     leaving_until: When | None = None
     out: dict[str, Out] = field(default_factory=dict)  # By door device.
+    loose: dict[str, Loose] = field(default_factory=dict)  # The same.
 
     # Inside.
     inside: str = "off"
@@ -147,6 +159,7 @@ def load(data: dict[str, Any]) -> State:
     state.tracks = {area: _make(Track, track) for area, track in state.tracks.items()}
     state.signs = {device: _make(Sign, sign) for device, sign in state.signs.items()}
     state.out = {device: _make(Out, out) for device, out in state.out.items()}
+    state.loose = {device: _make(Loose, loose) for device, loose in state.loose.items()}
     state.sirens = {area: _make(Siren, siren) for area, siren in state.sirens.items()}
     if state.inner is not None:
         state.inner = _make(Inner, state.inner)
@@ -162,7 +175,8 @@ def _make(cls, data: dict[str, Any]):
 def shift(state: State, by: float) -> None:
     """Move every moment, so a corrected clock doesn't stretch a countdown or a siren."""
     parts = [state, *state.tracks.values(), *state.signs.values(), *state.sirens.values()]
-    parts += state.out.values()
+    parts += [*state.out.values(), *state.loose.values()]
+    parts += [on for devices in state.seen.values() for on in devices.values()]
     if state.inner is not None:
         parts.append(state.inner)
     for part in parts:

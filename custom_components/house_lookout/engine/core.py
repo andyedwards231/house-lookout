@@ -10,7 +10,7 @@ import copy
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from .state import Inner, On, Out, Sign, Siren, State, Track, dump, load, shift
+from .state import Inner, Loose, On, Out, Sign, Siren, State, Track, dump, load, shift
 from .types import (
     Action,
     Area,
@@ -50,6 +50,9 @@ HAND_SIREN_SECONDS = 60
 CAR_SECONDS = 300
 OUT_SECONDS = 12 * 3600  # Longer ago than this, whoever went out isn't still out.
 TRAP_SECONDS = 300  # After a door with no code, movement inside is a break-in for this long.
+LOOSE_SECONDS = 7200  # A door that opens again this soon, with nobody seen, may be the wind.
+STUCK_SECONDS = 1800  # Seen without a break for this long says nothing about who opened a door.
+BLOCKED_SECONDS = 7200  # Seen for this long keeps inside from being watched. People should know.
 ONE_SIGN_SECONDS = 600
 CHECKING_SECONDS = 600
 BREAK_IN_SECONDS = 1800  # With nothing seen.
@@ -128,13 +131,21 @@ class Engine:
         self._advance(now)
         return self._finish(now)
 
-    def reconfigure(self, config: Config, now: float) -> list[Action]:
+    def reconfigure(
+        self,
+        config: Config,
+        now: float,
+        devices: set[str] | None = None,
+        doors: dict[str, set[str]] | None = None,
+    ) -> list[Action]:
+        """Use new settings. devices is everything still followed, and doors those of each area."""
         now = self._begin(now)
         self._advance(now)
         self._s.now = now
         self._use(config)
-        # Which devices were taken out isn't known here. One left on would count for ever.
-        self._forget_seen(now)
+        self._forget_seen(now)  # Whoever is seen now is told again.
+        if devices is not None:
+            self._keep_only(devices, doors or {})
         self._fit()
         self._advance(now)
         return self._finish(now)
@@ -167,6 +178,8 @@ class Engine:
             "sirens": sirens,
             "hold_until": s.hold_until if s.hold_until and now < s.hold_until else None,
             "inside": s.inside,
+            "blocked": self._blocked(now),
+            "moved": max(s.moved_anywhere or 0.0, s.upstairs_moved or 0.0),
             "incident": self._view_incident(now),
             "areas": [self._view_area(area) for area in self._config.areas],
         }
@@ -284,6 +297,7 @@ class Engine:
             s.watch_from = s.now + (AWAY_WAIT if automatic else LEAVING_SECONDS)
             s.leaving_until = None if automatic else s.watch_from
         s.signs = {}
+        s.loose = {}
         s.pet_told = False
         # Somebody may have gone out before Night came on, and be back after.
         recent = {device: out for device, out in s.out.items() if s.now - out.at <= OUT_SECONDS}
@@ -309,6 +323,7 @@ class Engine:
         s.showing = []
         s.signs = {}
         s.out = {}
+        s.loose = {}
         s.one_sign_at = None
         s.inside = "off"
 
@@ -327,7 +342,7 @@ class Engine:
             track.count = self._count(area.id, s.now)
             track.at = s.now
         if event.on:
-            devices[event.device] = On(event.person)
+            devices[event.device] = On(event.person, at=s.now)
             if track is not None and event.person:
                 track.person = True
         else:
@@ -511,11 +526,29 @@ class Engine:
         inside = [area for area in self._config.areas if area.kind is Kind.INSIDE]
         if inside and s.went_up > s.went_in and s.mode is Mode.NIGHT:
             return False  # They went back up, so this door isn't them.
-        if any(s.seen.get(area.id) for area in inside):
+        if any(self._seen_lately(area.id) for area in inside):
             return True
         # Upstairs isn't the door, so it's only a guess for a home with nothing better.
         moved = s.moved_anywhere if inside else s.upstairs_moved
         return moved is not None and s.now - moved <= INDOORS_SECONDS
+
+    def _seen_lately(self, area: str) -> list[str]:
+        """What sees someone there now. Not a sensor that is stuck, or sees someone asleep."""
+        now = self._s.now
+        seen = self._s.seen.get(area, {})
+        return [device for device, on in seen.items() if now - on.at <= STUCK_SECONDS]
+
+    def _blocked(self, now: float) -> list[str]:
+        """What has kept inside from being watched at Night for so long that people should know."""
+        s = self._s
+        if s.mode is not Mode.NIGHT or s.inside not in ("waiting", "let_off"):
+            return []
+        return [
+            device
+            for area in self._inside_areas()
+            for device, on in s.seen.get(area.id, {}).items()
+            if now - on.at >= BLOCKED_SECONDS
+        ]
 
     def _leaving(self) -> bool:
         """Away was turned on by hand just now, and they're on their way out."""
@@ -608,14 +641,40 @@ class Engine:
                 self._tell("went_out", Level.QUIET, area.id, device=device)
             self._hold(car=True)
             return
-        inner = self._need_inner(area.id, device)
+        seen = [each for a in self._inside_areas() for each in self._seen_lately(a.id)]
+        loose = s.loose.get(device)
+        if loose and s.now - loose.at <= LOOSE_SECONDS and not seen:
+            self._keeps_opening(loose, device)
+            return
+        self._ask_code(area.id, device, seen)
+
+    def _keeps_opening(self, loose: Loose, device: str) -> None:
+        """Nobody put in the code last time, and nobody came in. It's most likely the wind.
+
+        Nobody is woken again for the door alone, but movement inside soon after it still counts.
+        """
+        s = self._s
+        if s.inner is not None and s.inner.trap:
+            self._end_inner()  # From now on whoever comes in gets the time to put in the code.
+        if not loose.again:
+            loose.again = True
+            self._tell("keeps_opening", Level.QUIET, loose.area, device=device)
+            self._record("keeps_opening", area=loose.area, params={"device": device})
+        elif s.now - loose.at > TRAP_SECONDS:  # The history needn't have each time.
+            self._record("opened", area=loose.area, params={"device": device})
+        loose.at = s.now
+
+    def _ask_code(self, area: str, device: str, seen: list[str], loose: bool = False) -> None:
+        s = self._s
+        inner = self._need_inner(area, device)
         # Someone downstairs just now, though another has moved upstairs since, may be the one.
         near = s.moved_anywhere is not None and s.now - s.moved_anywhere <= INDOORS_SECONDS
         inner.roused = near or (inner.roused and inner.door)
         inner.moved_area = inner.moved_device = None
         inner.door = True
         inner.arrived = False
-        inner.seen = [d for a in self._inside_areas() for d in s.seen.get(a.id, {})]
+        inner.loose = loose
+        inner.seen = seen
         self._start_entry(inner)
 
     def _went_or_came(self, device: str) -> str | None:
@@ -669,6 +728,17 @@ class Engine:
                 s.signs[event.device].at = s.now  # It was seen until now.
             return
         inner = s.inner
+        for device, loose in s.loose.items():
+            if inner is not None and inner.level in SERIOUS:
+                break
+            if loose.again and s.now - loose.at <= TRAP_SECONDS:
+                del s.loose[device]
+                self._ask_code(loose.area, device, [event.device], loose=True)
+                s.inner.moved_area, s.inner.moved_device = area.id, event.device
+                self._add_area(area.id)
+                params = {"device": event.device}
+                self._record("moving_inside", Level.ENTRY, area.id, s.inner.incident, params)
+                return
         if inner is not None and (inner.trap or inner.level in SERIOUS):
             if event.device not in inner.seen:
                 inner.seen.append(event.device)
@@ -892,6 +962,8 @@ class Engine:
         if inner.level is Level.WARNING:
             self._break_in(inner.moved_area or inner.area, inner.moved_device or inner.device)
         elif inner.level is not Level.ENTRY:
+            if inner.level is Level.CHECKING:  # Nobody said, so whoever is in should know.
+                self._tell("still_on", Level.QUIET, None)
             self._end_inner()
         elif not inner.arrived and (inner.seen or self._config.signs == 1):
             self._door_unexplained(inner)
@@ -899,6 +971,8 @@ class Engine:
             inner.level = Level.URGENT
             inner.ends = self._s.now + TRAP_SECONDS
             inner.trap = not inner.arrived
+            if inner.trap and inner.door:
+                self._s.loose[inner.device] = Loose(self._s.now, inner.area)
             params = {"device": inner.device}
             self._tell(
                 "door_no_code", Level.URGENT, inner.area, inner.incident, urgent=True, **params
@@ -908,6 +982,7 @@ class Engine:
     def _door_unexplained(self, inner: Inner) -> None:
         """No code, and now it's more than a door. At Night it may be a resident looking."""
         about = inner.roused or not self._config.has_upstairs or bool(self._s.out)
+        about = about or inner.loose  # The wind and a cat, perhaps.
         if self._s.mode is Mode.NIGHT and about:
             self._warn(inner, door=inner.door)
         else:
@@ -1048,6 +1123,7 @@ class Engine:
                 s.out[inner.device] = Out(s.now)
         else:
             self._record("its_me", inner.level, inner.area, inner.incident, {"by": by})
+            s.loose = {}
             if inner.door:  # The same here.
                 s.out[inner.device] = Out(s.now)
             self._end_inner(clear=True)
@@ -1132,6 +1208,22 @@ class Engine:
         s.signs.pop(device, None)
         if s.inner is not None and device in s.inner.seen:
             s.inner.seen.remove(device)
+
+    def _keep_only(self, devices: set[str], doors: dict[str, set[str]]) -> None:
+        """Forget everything about devices that were taken out of the settings."""
+        s = self._s
+        s.open = {
+            area: [device for device in found if device in doors.get(area, ())]
+            for area, found in s.open.items()
+        }
+        s.recheck = [device for device in s.recheck if device in devices]
+        s.failed = {device: area for device, area in s.failed.items() if device in devices}
+        s.failed_before = [device for device in s.failed_before if device in devices]
+        s.signs = {device: sign for device, sign in s.signs.items() if device in devices}
+        s.out = {device: out for device, out in s.out.items() if device in devices}
+        s.loose = {device: loose for device, loose in s.loose.items() if device in devices}
+        if s.inner is not None:
+            s.inner.seen = [device for device in s.inner.seen if device in devices]
 
     def _drop_seen(self, area: str, devices: list[str], now: float) -> None:
         s = self._s
