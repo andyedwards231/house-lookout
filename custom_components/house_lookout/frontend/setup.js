@@ -105,7 +105,7 @@ function testButton(setup, what, id, name) {
   const test = setup.tests[`${what}:${id}`];
   return button("test", test?.busy ? "Testing…" : changed(setup) ? "Save and test" : "Test quietly", "", { what, id }, `aria-label="${changed(setup) ? "Save and test" : "Test"} ${esc(name)} quietly" ${test?.busy ? "disabled" : ""}`);
 }
-const testSaid = (setup, what, id) => { const test = setup.tests[`${what}:${id}`]; return test?.text ? `<p class="snote ${test.ok ? "" : "sbad"}" role="status">${esc(test.text)}</p>` : ""; };
+const testSaid = (setup, what, id, name = "") => { const test = setup.tests[`${what}:${id}`]; return test?.text ? `<p class="snote ${test.ok ? "" : "sbad"}" role="status">${esc(name ? `${name}: ${test.text}` : test.text)}</p>` : ""; };
 
 function phones(context, path, name) {
   const { setup } = context.ui;
@@ -115,7 +115,7 @@ function phones(context, path, name) {
     if (!phone) return missing(setup, "A phone", path, "phones", index);
     return `<span class="schip"><b>${esc(phone.name)}</b><button type="button" class="slink" data-do="setup-test" data-what="phone" data-id="${esc(id)}" aria-label="${changed(setup) ? "Save and test" : "Test"} ${esc(phone.name)}" ${setup.tests[`phone:${id}`]?.busy ? "disabled" : ""}>${changed(setup) ? "Save and test" : "Test"}</button>${cross(`${path}/${index}`, phone.name)}</span>`;
   }).join("");
-  return `<div class="sopts">${chips}${opener(setup, "Add a phone", path, "phones", undefined, `Add a phone: ${name}`)}</div>${chosen.map((id) => testSaid(setup, "phone", id)).join("")}${pickList(context, path, "phones") || chosen.map((_, index) => pickList(context, path, "phones", index)).find(Boolean) || ""}`;
+  return `<div class="sopts">${chips}${opener(setup, "Add a phone", path, "phones", undefined, `Add a phone: ${name}`)}</div>${chosen.map((id) => testSaid(setup, "phone", id, chosen.length > 1 ? setup.options.phones.find((each) => each.id === id)?.name : "")).join("")}${pickList(context, path, "phones") || chosen.map((_, index) => pickList(context, path, "phones", index)).find(Boolean) || ""}`;
 }
 
 /** Sirens and speakers: a card each, with its volume, its sound and a quiet test. */
@@ -215,7 +215,7 @@ function nightField(context) {
   const { hass, ui: { setup } } = context;
   const { night_on: night } = setup.draft;
   const notes = {
-    time: night.from && night.to ? `From ${esc(night.from)} to ${esc(night.to)}, only when someone is home.` : "Only when someone is home.",
+    time: night.from && night.to ? `From ${esc(night.from)} to ${esc(night.to)}, unless Away is on.` : "Unless Away is on.",
     follow: "Choose a switch, a helper or a bedtime mode.", hand: "Only when you tap Night.",
   };
   const time = (key, name) => `<label class="slabel">${name}<input type="time" data-setup-text="night_on/${key}" value="${esc(night[key] ?? "")}"></label>`;

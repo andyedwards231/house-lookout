@@ -252,6 +252,7 @@ export class Guard {
         while (mine() && !this._plays(stream)) await new Promise((next) => setTimeout(next, 250));
       })(), 20_000);
       if (!mine()) return;
+      this._shape(stream);
       this.view.playing = id;
     } catch {
       if (!mine()) return;
@@ -259,6 +260,13 @@ export class Guard {
       this._failed.set(id, performance.now());
     }
     this.page._draw();
+  }
+
+  /** Home Assistant's player keeps the camera's shape, so make the space for it that shape too. */
+  _shape({ card, host }) {
+    const media = moving(card);
+    const [width, height] = [media?.videoWidth || media?.naturalWidth, media?.videoHeight || media?.naturalHeight];
+    if (width > 0 && height > 0) host.style?.setProperty("--shape", String(width / height));
   }
 
   /** Whether the picture has really moved on since the last look. A frozen one must never pass for live. */
