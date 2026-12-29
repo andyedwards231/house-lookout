@@ -202,6 +202,7 @@ _HISTORY: dict[str, str] = {
     "door_no_code_inside": "Movement {place} and no code was put in",
     "opened": "{Name} opened",
     "went_out": "{Name} opened from inside. Someone went out",
+    "came_back": "{Name} opened again. Someone came back in",
     "went_out_car": "{Area} was opened as someone was leaving",
     "welcome": "Code accepted{by}. Lookout turned off",
     "left_open": "{Name} {was} already open",
@@ -237,7 +238,7 @@ _HISTORY: dict[str, str] = {
 }
 
 # What stands in when an action brings no name for a device.
-_NAMELESS = dict.fromkeys(("entry", "door_no_code", "left_open", "went_out"), "A door")
+_NAMELESS = dict.fromkeys(("entry", "door_no_code", "left_open", "went_out", "came_back"), "A door")
 
 _INSIDE = {"one_sign", "moving_inside", "more_inside", "pet_or_person"}
 _ON = {

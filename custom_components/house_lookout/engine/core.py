@@ -10,7 +10,7 @@ import copy
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from .state import Inner, On, Sign, Siren, State, Track, dump, load, shift
+from .state import Inner, On, Out, Sign, Siren, State, Track, dump, load, shift
 from .types import (
     Action,
     Area,
@@ -48,6 +48,7 @@ INDOORS_SECONDS = 60  # A door opened this soon after movement indoors was opene
 UPSTAIRS_SECONDS = 120  # Someone who has just moved upstairs may be on their way down.
 HAND_SIREN_SECONDS = 60
 CAR_SECONDS = 300
+OUT_SECONDS = 12 * 3600  # Longer ago than this, whoever went out isn't still out.
 TRAP_SECONDS = 300  # After a door with no code, movement inside is a break-in for this long.
 ONE_SIGN_SECONDS = 600
 CHECKING_SECONDS = 600
@@ -277,9 +278,12 @@ class Engine:
             s.leaving_until = None if automatic else s.watch_from
         s.signs = {}
         s.pet_told = False
+        # Somebody may have gone out before Night came on, and be back after.
+        recent = {device: out for device, out in s.out.items() if s.now - out.at <= OUT_SECONDS}
+        s.out = recent if mode is Mode.NIGHT else {}
         s.gone_up = bool(s.upstairs)
-        s.inside = "waiting" if self._inside_areas() else "off"
-        s.inside_since = s.now
+        s.inside = "off"
+        self._fit_inside()
 
     def _all_over(self) -> None:
         """The mode is Off now. Nothing is left going."""
@@ -297,6 +301,7 @@ class Engine:
             self._do(Clear(incident))
         s.showing = []
         s.signs = {}
+        s.out = {}
         s.one_sign_at = None
         s.inside = "off"
 
@@ -494,10 +499,10 @@ class Engine:
 
     def _from_indoors(self) -> bool:
         s = self._s
-        if s.mode is not Mode.NIGHT or s.inside == "watching":
+        if s.mode is Mode.AWAY or s.inside == "watching":
             return self._leaving()
         inside = [area for area in self._config.areas if area.kind is Kind.INSIDE]
-        if inside and s.went_up > s.went_in:
+        if inside and s.went_up > s.went_in and s.mode is Mode.NIGHT:
             return False  # They went back up, so this door isn't them.
         if any(s.seen.get(area.id) for area in inside):
             return True
@@ -527,11 +532,15 @@ class Engine:
         s.changed[area.id] = s.now
         if not event.on:
             devices.remove(event.device)
+            if event.device in s.out:
+                s.out[event.device].closed = s.now
             return
         if not known:
             devices.append(event.device)
         if not self._watched(area):
             self._only_record("opened", area.id, event.device)
+            if area.kind is Kind.WAY_IN and s.mode is Mode.OFF:
+                self._went_or_came(event.device)
         elif area.kind is Kind.CAR:
             self._car_opened(area, event.device)
         elif area.kind is Kind.WAY_IN:
@@ -580,19 +589,43 @@ class Engine:
             self._add_area(area.id)
             self._record("opened", s.inner.level, area.id, s.inner.incident, {"device": device})
             return
-        if self._from_indoors():
+        way = self._went_or_came(device)
+        if way == "back":
+            self._record("came_back", area=area.id, params={"device": device})
+            if s.inside == "watching":
+                self._let_off()
+            return
+        if way == "out" or self._leaving():
             self._record("went_out", area=area.id, params={"device": device})
             if s.mode is Mode.NIGHT:
                 self._tell("went_out", Level.QUIET, area.id, device=device)
             self._hold(car=True)
             return
         inner = self._need_inner(area.id, device)
-        inner.roused = inner.roused and inner.door
+        # Someone downstairs just now, though another has moved upstairs since, may be the one.
+        near = s.moved_anywhere is not None and s.now - s.moved_anywhere <= INDOORS_SECONDS
+        inner.roused = near or (inner.roused and inner.door)
         inner.moved_area = inner.moved_device = None
         inner.door = True
         inner.arrived = False
         inner.seen = [d for a in self._inside_areas() for d in s.seen.get(a.id, {})]
         self._start_entry(inner)
+
+    def _went_or_came(self, device: str) -> str | None:
+        """Whether a resident went out through this door, or came back, as far as can be told."""
+        s = self._s
+        indoors = s.mode is not Mode.AWAY and self._from_indoors()
+        out = s.out.get(device)
+        # Movement inside since then means it may be somebody going out again.
+        if out is not None and not (indoors and s.went_in > out.at):
+            if s.mode is not Mode.OFF and s.now - out.at > self._config.hold_seconds:
+                return None  # Too long to be sure. They get the countdown, then a warning.
+            out.back = True
+            return "back"
+        if indoors:
+            s.out[device] = Out(s.now)
+            return "out"
+        return None
 
     def _start_entry(self, inner: Inner) -> None:
         self._count_down(inner, Level.ENTRY, self._config.entry_seconds)
@@ -618,6 +651,7 @@ class Engine:
         s.moved_anywhere = s.now
         if event.on:
             s.went_in = s.now
+            s.out = {device: out for device, out in s.out.items() if not out.back}
         if not self._watched(area):
             if event.on:
                 self._record("moving_inside", area=area.id, params={"device": event.device})
@@ -650,14 +684,8 @@ class Engine:
     def _sign(self, area: str, event: Seen) -> None:
         """Movement inside with nothing to explain it."""
         s = self._s
-        sure = self._sure(event)
-        confirmed = self._config.signs == 1 and sure
-        for device, sign in s.signs.items():
-            recent = s.now - sign.at <= self._config.pair_seconds
-            if device != event.device and recent and (sure or sign.person):
-                confirmed = True
-        s.signs[event.device] = Sign(s.now, event.person)
-        if not sure and not confirmed:
+        confirmed = self._confirms(event)
+        if not self._sure(event) and not confirmed:
             self._pet_or_person(area, event.device)
             return
         inner = self._need_inner(area, event.device)
@@ -678,6 +706,18 @@ class Engine:
         self._tell("one_sign", Level.URGENT, area, inner.incident, urgent=True, speak=night)
         self._do(Snapshot(area, inner.incident))
         self._record("one_sign", Level.URGENT, area, inner.incident, params)
+
+    def _confirms(self, event: Seen) -> bool:
+        """Whether this and the other signs just now are enough for the warning."""
+        s = self._s
+        pair = self._config.pair_seconds
+        s.signs[event.device] = Sign(s.now, event.person)
+        recent = [each for each in s.signs.values() if s.now - each.at <= pair]
+        if self._config.signs == 1 and self._sure(event):
+            return True
+        # A camera can take a pet for a person, again and again, and the pet then sets off
+        # everything else. Two devices are hardly ever wrong together.
+        return sum(self._config.movers is False or each.person for each in recent) > 1
 
     def _sure(self, event: Seen) -> bool:
         """Whether this can't be a pet or a robot vacuum."""
@@ -723,10 +763,18 @@ class Engine:
         self._record("more_inside", Level.URGENT, area, inner.incident, {"device": device})
 
     def _confirmed(self, inner: Inner) -> None:
+        s = self._s
         if self._just_arrived():
             self._ask_arrival(inner)
             return
+        # They may be coming back through the door they left open, so ask for the code first.
+        if s.mode is Mode.NIGHT and any(self._left_open(out) for out in s.out.values()):
+            self._start_entry(inner)
+            return
         self._warn(inner)
+
+    def _left_open(self, out: Out) -> bool:
+        return out.closed is None or self._s.now - out.closed <= self._config.pair_seconds
 
     def _warn(self, inner: Inner, door: bool = False) -> None:
         """The last chance to say it's them before the sirens."""
@@ -783,6 +831,8 @@ class Engine:
 
     def _let_off(self) -> None:
         s = self._s
+        if s.inside == "doors":
+            return
         s.inside = "let_off"
         s.inside_since = s.now
         s.signs = {}
@@ -850,9 +900,9 @@ class Engine:
 
     def _door_unexplained(self, inner: Inner) -> None:
         """No code, and now it's more than a door. At Night it may be a resident looking."""
-        about = inner.roused or not self._config.has_upstairs
+        about = inner.roused or not self._config.has_upstairs or bool(self._s.out)
         if self._s.mode is Mode.NIGHT and about:
-            self._warn(inner, door=True)
+            self._warn(inner, door=inner.door)
         else:
             self._break_in(inner.moved_area or inner.area, inner.moved_device or inner.device)
 
@@ -984,10 +1034,15 @@ class Engine:
         elif s.mode is Mode.AWAY or (
             inner.level is not Level.WARNING and (inner.door or inner.arrived)
         ):
+            night = s.mode is Mode.NIGHT
             self._record("welcome", inner.level, inner.area, inner.incident, {"by": by})
             self._set_mode(Mode.OFF, by)
+            if inner.door and night:  # They may have been on their way out.
+                s.out[inner.device] = Out(s.now)
         else:
             self._record("its_me", inner.level, inner.area, inner.incident, {"by": by})
+            if inner.door:  # The same here.
+                s.out[inner.device] = Out(s.now)
             self._end_inner(clear=True)
             self._let_off()
 
@@ -1141,12 +1196,20 @@ class Engine:
         s.changed = {area: when for area, when in s.changed.items() if area in self._areas}
         s.car_away = [area for area in s.car_away if area in self._areas]
         s.failed = {d: area for d, area in s.failed.items() if area is None or area in self._areas}
-        if s.mode is Mode.OFF or not self._inside_areas():
+        if s.inside == "off":
+            s.watch_from = s.now
+        self._fit_inside()
+
+    def _fit_inside(self) -> None:
+        """Whether inside can be watched at all."""
+        s = self._s
+        if not self._inside_areas():
             s.inside = "off"
-        elif s.inside == "off":
+        elif s.mode is Mode.NIGHT and not self._config.has_upstairs:
+            s.inside = "doors"  # Nothing can tell a resident from a burglar.
+        elif s.inside in ("off", "doors"):
             s.inside = "waiting"
             s.inside_since = s.now
-            s.watch_from = s.now
 
     # ---------- Small helpers ----------
 

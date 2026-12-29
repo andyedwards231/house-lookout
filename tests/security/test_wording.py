@@ -37,7 +37,7 @@ TELL = (
 RECORD = (
     "seen left went_out welcome moving_inside would_sirens sirens_timed_out mode fault_over "
     "restarted break_in fault hand_siren opened alerts_on stop all_ok sound_again its_me fine "
-    "going_out stop_hand_siren"
+    "going_out stop_hand_siren came_back"
 ).split()
 
 
@@ -231,6 +231,9 @@ def test_leaving_and_other_openings():
     params = {"name": "Boot"}
     assert wording.history("went_out", params, CAR) == (
         "Sam’s car was opened as someone was leaving"
+    )
+    assert wording.history("came_back", {"name": "Back door"}, DOOR) == (
+        "Back door opened again. Someone came back in"
     )
     assert wording.history("opened", params, CAR) == "Boot opened"
     assert wording.message("went_out", {"name": "Back door"}).title == "Back door opened"

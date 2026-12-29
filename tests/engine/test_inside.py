@@ -28,7 +28,7 @@ def home(request) -> Home:
 
 @pytest.fixture
 def night() -> Home:
-    return Home(NIGHT)
+    return Home(NIGHT, has_upstairs=True)
 
 
 @pytest.fixture
@@ -234,7 +234,9 @@ def test_door_already_open_is_ignored_until_it_closes():
 
 
 def test_waiting_until_still():
-    home = Home(NIGHT, settle=False)
+    home = Home(NIGHT, settle=False, has_upstairs=True)
+    home.up()
+    home.up(False)
     home.wait(300)
     home.see("lounge")
     home.wait(3000)
@@ -316,7 +318,9 @@ def test_two_devices_too_far_apart(home):
     assert "warning" not in home.tells and not home.sirens
 
 
-@pytest.mark.parametrize("one, two, level", [(0, 0, "quiet"), (1, 0, "warning"), (0, 1, "warning")])
+@pytest.mark.parametrize(
+    "one, two, level", [(0, 0, "quiet"), (1, 0, "urgent"), (0, 1, "urgent"), (1, 1, "warning")]
+)
 def test_movers_need_a_person(one, two, level):
     home = Home(AWAY, movers=True)
     home.blip("hall", person=bool(one))
@@ -331,7 +335,7 @@ def test_movers_alone_never_confirm_when_strict():
 
 
 def test_pets_are_told_of_once_and_quietly():
-    home = Home(NIGHT, movers=True)
+    home = Home(NIGHT, movers=True, has_upstairs=True)
     for _ in range(9):
         home.blip("hall", person=False)
         home.wait(400)
@@ -371,7 +375,10 @@ def test_resident_who_got_up_is_warned_first():
             assert home.level == "warning" and warning.params["after_door"] is True
             assert warning.params["seconds"] == 30 and warning.urgent and warning.speak
             home.press(Press.ITS_ME)
-            assert (home.view["mode"], home.view["inside"]) == ("night", "let_off")
+            assert (home.view["mode"], home.view["inside"]) == (
+                "night",
+                "doors" if no_upstairs else "let_off",
+            )
             home.wait(5000)
             assert not home.sirens
 
@@ -399,6 +406,118 @@ def test_no_such_warning_when_away_or_before_the_door():
     earlier.see("hall")
     earlier.wait(45)
     assert earlier.level == "break_in"
+
+
+# Out and back in, and homes with nothing upstairs
+
+
+def gone_out(minutes: float = 3, **config) -> Home:
+    home = Home(NIGHT, settle=False, **config)
+    home.blip("hall")
+    home.open("back")
+    home.open("back", False)
+    home.log.clear()
+    home.wait(minutes * 60)
+    return home
+
+
+@pytest.mark.parametrize("has_upstairs", [False, True])
+def test_same_door_soon_after_is_coming_back(has_upstairs):
+    home = gone_out(10, has_upstairs=has_upstairs)
+    home.open("back")
+    home.blip("hall")
+    home.blip("lounge")
+    home.wait(590)
+    assert home.records[:1] == ["came_back"] and not home.tells
+    assert home.view["inside"] != "watching"
+
+
+def test_another_door_or_too_late_is_a_countdown_then_a_warning():
+    for minutes, door in ((3, "front"), (10.1, "back")):
+        home = gone_out(minutes, has_upstairs=True)
+        home.open(door)
+        home.see("hall")
+        assert home.level == "entry"
+        home.wait(45)
+        assert home.level == "warning", "someone is out, so it may be them"
+        home.wait(30)
+        assert home.level == "break_in"
+
+
+def test_coming_back_counts_once():
+    home = gone_out()
+    home.open("back")
+    home.blip("hall")
+    home.open("back", False)
+    home.wait(100)
+    home.open("back")
+    assert home.level == "entry"
+
+
+def test_out_before_night_came_on():
+    home = Home(has_upstairs=True)
+    home.blip("hall")
+    home.open("back")
+    home.open("back", False)
+    home.wait(200)
+    home.mode(NIGHT, automatic=True)
+    home.wait(200)
+    home.open("back")
+    assert home.records[-1] == "came_back" and not home.tells
+
+
+def test_nobody_is_out_once_away_is_on():
+    home = gone_out()
+    home.mode(AWAY)
+    home.wait(130)
+    home.open("back")
+    home.see("hall")
+    home.wait(45)
+    assert home.level == "break_in"
+
+
+def test_back_through_a_door_left_open_is_asked_for_the_code_first():
+    home = Home(NIGHT, settle=False, has_upstairs=True)
+    home.up()
+    home.blip("hall")
+    home.open("back")
+    home.wait(1200)
+    assert home.view["inside"] == "watching"
+    home.blip("hall")
+    home.blip("lounge")
+    assert home.level == "entry"
+    home.wait(45)
+    assert home.tell("warning").params["after_door"] is False
+    home.wait(30)
+    assert home.level == "break_in"
+
+
+def test_nothing_upstairs_means_only_doors_count_at_night():
+    home = Home(NIGHT)
+    assert home.view["inside"] == "doors"
+    for _ in range(20):
+        home.blip("hall")
+        home.blip("lounge")
+        home.wait(100)
+    assert not home.tells and set(home.records) == {"moving_inside"}
+    home.open("back")
+    home.see("hall")
+    home.wait(75)
+    assert home.level == "break_in"
+    home.press(Press.STOP)
+    home.wait(700)
+    assert home.view["inside"] == "doors"
+    home.mode(AWAY)
+    home.wait(130)
+    assert home.view["inside"] == "watching"
+
+
+def test_an_upstairs_sensor_added_at_night():
+    home = Home(NIGHT)
+    for has_upstairs, inside in ((True, "waiting"), (False, "doors")):
+        home.config = dataclasses.replace(home.config, has_upstairs=has_upstairs)
+        home.engine.reconfigure(home.config, T0 + home.t)
+        assert home.view["inside"] == inside
 
 
 def after_one_sign(**config) -> Home:
@@ -460,7 +579,7 @@ def test_more_inside_with_pets_must_be_near_the_person(wait, tells):
 
 def test_its_me_in_a_warning():
     for mode, after, inside in ((NIGHT, "night", "let_off"), (AWAY, "off", "off")):
-        home = Home(mode)
+        home = Home(mode, has_upstairs=True)
         home.blip("hall")
         home.blip("lounge")
         home.wait(20)
