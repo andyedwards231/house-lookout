@@ -153,6 +153,22 @@ async def test_a_code_that_cannot_be_read_is_said(home):
     assert home.lookout.page(home.users["alex"])["problems"] == []
 
 
+async def test_a_code_file_that_has_gone_is_said(home):
+    await home.start()
+    await home.wait(30)
+    await home.unload()
+    del home.storage[f"{DOMAIN}.code"]
+    assert await home.hass.config_entries.async_setup(home.entry.entry_id)
+    await home.settle()
+    assert home.titles == ["Lookout’s code has been lost"]
+    assert [e["id"] for e in home.lookout.page(home.users["alex"])["problems"]] == ["code"]
+
+
+async def test_no_code_was_ever_set(home):
+    await home.start(code=False)
+    assert home.titles == [] and home.lookout.page(home.users["alex"])["problems"] == []
+
+
 async def test_lost_memory_turns_it_off_and_tells_the_phones(home):
     await home.start()
     await night(home)
@@ -189,6 +205,23 @@ async def test_a_phone_that_loses_its_place_at_night(home, somebody_is_in):
     home.lookout.settings["night_on"] |= {"from": "01:00", "to": "01:01"}
     await home.wait(30)
     assert home.mode == ("off" if somebody_is_in else "away")
+    assert ("Everyone is out" in home.titles) == somebody_is_in
+
+
+async def test_an_older_file_with_a_night_that_never_begins(home):
+    await home.start(night_on={"how": "time", "from": "23:00", "to": "23:00"})
+    assert home.lookout.settings["finished"] and home.lookout.settings["night_on"]["how"] == "hand"
+
+
+async def test_the_history_says_that_a_restart_ended_a_countdown(home):
+    await home.start()
+    await away(home)
+    home.on("front_contact")
+    await home.settle()
+    await home.wait(12)
+    await home.restart()
+    texts = [each["text"] for each in await home.history()]
+    assert "Home Assistant restarted during an alert" in texts
 
 
 def test_every_alert_has_a_name():

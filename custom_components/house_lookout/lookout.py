@@ -79,6 +79,7 @@ _DOORS = (
     "entry",
     "door_no_code",
     "keeps_opening",
+    "stands_open",
     "warning",
     "left_open",
     "went_out",
@@ -175,6 +176,8 @@ class Lookout:
         if self.mode is not Mode.OFF and not self.settings["finished"]:
             self.set_mode(Mode.OFF)
         self._stops.append(async_track_time_interval(self.hass, self._every_so_often, _ROUTINE))
+        if self.code_lost and self.settings["finished"]:
+            self.tell(Tell("code_lost", Level.QUIET, self.mode))
         await issues.async_refresh(self)
 
     async def async_stop(self) -> None:
@@ -371,6 +374,8 @@ class Lookout:
     @callback
     def _every_so_often(self, _now: datetime) -> None:
         now = self.now()
+        if self.code.is_set:
+            self.memo["code"] = True  # So that it's missed if its file goes.
         self._tick()  # In case the clock was changed.
         self.routine.check(now)
         if self.missing.check(self.settings, now):
@@ -597,9 +602,9 @@ class Lookout:
         ]
         if self.store.damaged:
             found.append({"id": "settings", "text": self.store.damaged, "since": None})
-        if self.code.damaged and not self.code.is_set:
-            text = "The code can’t be read, so only an administrator can turn Lookout off. Set a new one in Setup."
-            found.append({"id": "code", "text": text, "since": None})
+        if self.code_lost:
+            text = "The code has been lost, so only an administrator can turn Lookout off. "
+            found.append({"id": "code", "text": f"{text}Set a new one in Setup.", "since": None})
         found += [
             {
                 "id": f"blocked-{device}",
@@ -627,10 +632,16 @@ class Lookout:
         same = now["incident"] and now["incident"]["id"] == incident
         return not (same and user.id in users and now["level"] in _ALERTING)
 
+    @property
+    def code_lost(self) -> bool:
+        """Whether there was a code, and it can't be used any more."""
+        return not self.code.is_set and (self.code.damaged or bool(self.memo.get("code")))
+
     async def async_check_code(self, account: str, code: str | None) -> None:
         """Refuse unless the code is right."""
         if not self.code.is_set:
-            raise Refused("not_allowed", "No code has been set, so only an administrator can.")
+            why = "The code has been lost" if self.code_lost else "No code has been set"
+            raise Refused("not_allowed", f"{why}, so only an administrator can.")
         if not code:
             raise Refused("wrong_code", "Enter the code.")
         try:

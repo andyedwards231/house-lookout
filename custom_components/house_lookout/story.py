@@ -111,6 +111,7 @@ class Story:
         new: dict[str, Any] = {}
         # Stopping the alarm isn't a worse moment than the alarm.
         worse = _LEVELS.index(record.level) > _LEVELS.index(event.level)
+        worse = worse or record.key == "restarted_during"  # The countdown it was in is over.
         if worse and record.level is not Level.CHECKING:
             event.level = record.level
             event.text = text

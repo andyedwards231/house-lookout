@@ -89,7 +89,9 @@ class Loose:
 
     at: When  # When it last opened.
     area: str
-    again: bool = False  # It has opened since the alert about it.
+    told: When = 0.0  # When the alert about it went out.
+    again: bool = False  # It has opened since then.
+    stands: bool = False  # People know that it's standing open.
 
 
 @dataclass(slots=True)

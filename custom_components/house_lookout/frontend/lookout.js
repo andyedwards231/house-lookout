@@ -171,8 +171,8 @@ function tiles({ guard, now, zone }, extra = "") {
 
 /* ---------- The last 12 hours ---------- */
 
-const FAULTS = ["fault", "fault_over", "restarted", "restarted_during", "low_battery", "lost_track"];
-const DOORS = ["entry", "went_out", "welcome", "door_no_code", "keeps_opening", "left_open", "opened", "car_opened", "car_unlocked"];
+const FAULTS = ["fault", "fault_over", "restarted", "restarted_during", "low_battery", "lost_track", "code_lost"];
+const DOORS = ["entry", "went_out", "welcome", "door_no_code", "keeps_opening", "stands_open", "left_open", "opened", "car_opened", "car_unlocked"];
 const ALERTS = ["break_in", "warning", "would_sirens", "sirens_timed_out", "hand_siren", "stop"];
 export function kindOf(event, areas = []) {
   if (event.key === "mode") return "mode";

@@ -114,6 +114,9 @@ class Routine:
             self._lookout.set_mode(then, automatic=True)
             if self._lookout.mode is Mode.NIGHT:
                 return  # The rules won't during an alarm. Try again later.
+            away_on = self._lookout.settings["away_on"]
+            if then is Mode.OFF and self.saved.get("out") and away_on != "hand":
+                self._lookout.tell(self._quiet("everyone_out"))
         self.saved["night"] = wanted
 
     def _left_at_night(self) -> bool:

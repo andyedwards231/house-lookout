@@ -327,6 +327,13 @@ def check_settings(value: Any) -> Settings:
 
 def upgrade_settings(value: Any) -> Settings:
     """Fill in what an older or partial file lacks, and drop what isn't used any more."""
+    night = value.get("night_on") if isinstance(value, dict) else None
+    if (
+        isinstance(night, dict)
+        and night.get("how") == "time"
+        and night.get("from") == night.get("to")
+    ):
+        value = {**value, "night_on": {**night, "how": "hand"}}  # It never came on anyway.
     return _checked(_UPGRADE, value)
 
 

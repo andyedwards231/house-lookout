@@ -96,6 +96,11 @@ _MESSAGES: dict[str, tuple[str, str, str]] = {
         "but it will if something moves inside.",
         "",
     ),
+    "stands_open": (
+        "{Name} is standing open",
+        "It has been open for 5 minutes, and nobody has been seen. Check the cameras, then shut it.",
+        "{Name} is standing open. Check the cameras before you go to shut it.",
+    ),
     # Someone who just came home was seen inside, and no door was noticed.
     "entry_inside": (
         "Movement {place}",
@@ -181,6 +186,12 @@ _MESSAGES: dict[str, tuple[str, str, str]] = {
         "It couldn’t read what it remembered after a restart. Open Lookout and turn it on again.",
         "",
     ),
+    "code_lost": (
+        "Lookout’s code has been lost",
+        "Only an administrator can turn Lookout off or stop an alarm now. Open Setup and set a "
+        "new code.",
+        "",
+    ),
     "still_on": (
         "Lookout is still on",
         "Nobody said if everything is OK. If you’re in, turn it off, or moving around may sound "
@@ -219,6 +230,7 @@ _HISTORY: dict[str, str] = {
     "door_no_code": "{Name} opened and no code was put in",
     "door_no_code_inside": "Movement {place} and no code was put in",
     "keeps_opening": "{Name} opened again, and nobody was seen",
+    "stands_open": "{Name} was standing open",
     "opened": "{Name} opened",
     "went_out": "{Name} opened from inside. Someone went out",
     "came_back": "{Name} opened again. Someone came back in",
@@ -259,7 +271,8 @@ _HISTORY: dict[str, str] = {
 
 # What stands in when an action brings no name for a device.
 _NAMELESS = dict.fromkeys(
-    ("entry", "door_no_code", "keeps_opening", "left_open", "went_out", "came_back"), "A door"
+    ("entry", "door_no_code", "keeps_opening", "stands_open", "left_open", "went_out", "came_back"),
+    "A door",
 )
 
 _INSIDE = {"one_sign", "moving_inside", "more_inside", "pet_or_person"}

@@ -18,12 +18,12 @@ def rattle(home, every, hours):
 
 @pytest.mark.parametrize("every", [40, 90, 400])
 @pytest.mark.parametrize("mode", [Mode.NIGHT, Mode.AWAY])
-def test_a_door_in_the_wind_wakes_people_once(every, mode):
+def test_a_door_in_the_wind_hardly_wakes_anyone(every, mode):
     home = Home(mode)
     rattle(home, every, 6)
     urgent = [tell.key for tell in home.all(Tell) if tell.urgent]
-    assert urgent == ["door_no_code"]
-    assert home.tells.count("entry") == 1 and home.tells.count("keeps_opening") == 1
+    assert urgent == ["door_no_code"] * 2  # After 4 hours it's worth saying again.
+    assert home.tells.count("entry") == 2 and home.tells.count("keeps_opening") == 2
     assert not home.all(SirenOn)
     assert home.records.count("opened") < 80
 
@@ -62,7 +62,7 @@ def test_coming_home_through_that_door():
 def test_that_door_is_news_again_hours_later_and_after_the_mode_changes():
     home = Home(Mode.NIGHT)
     rattle(home, 90, 1)
-    home.wait(2 * 3600 + 60)
+    home.wait(3 * 3600 + 60)
     home.open("front")
     assert home.level == "entry"
     home = Home(Mode.AWAY)
@@ -84,7 +84,7 @@ def test_another_door_is_not_quiet():
 def test_a_stuck_sensor_says_nothing_about_a_door():
     home = Home(Mode.NIGHT, settle=False, **NO_UPSTAIRS)
     home.see("hall")
-    home.wait(3 * 3600)
+    home.wait(3 * 3600 + 60)
     home.open("front")
     assert home.level == "entry" and "went_out" not in home.tells
     home.wait(2)
@@ -109,7 +109,7 @@ def test_people_hear_what_keeps_inside_from_being_watched():
     home.see("lounge")
     home.up()
     home.up(False)
-    home.wait(3600)
+    home.wait(2 * 3600)
     assert home.view["inside"] == "waiting" and home.view["blocked"] == []
     home.wait(3700)
     assert home.view["blocked"] == ["lounge_1"]
@@ -151,3 +151,72 @@ def test_a_clock_put_back_does_not_make_a_sensor_look_stuck():
     home.t -= 3600
     home.open("front")
     assert "went_out" in home.tells
+
+
+@pytest.mark.parametrize("minutes", [20, 40, 100, 170])
+@pytest.mark.parametrize("upstairs", [True, False])
+def test_a_film_and_then_some_air(minutes, upstairs):
+    """Somebody a presence sensor has seen all evening opens a door in that room."""
+    home = Home(has_upstairs=upstairs)
+    home.see("lounge")
+    home.wait(300)
+    home.mode(Mode.NIGHT, automatic=True)
+    if upstairs:  # The other one goes to bed.
+        home.up()
+        home.up(False)
+    home.wait(minutes * 60)
+    home.open("back")
+    home.wait(10)
+    home.see("lounge", False)
+    home.wait(20)
+    home.see("lounge")
+    home.wait(600)
+    assert "went_out" in home.tells and "entry" not in home.tells and not home.all(SirenOn)
+
+
+def test_somebody_seen_for_many_hours_gets_a_warning_before_any_siren():
+    home = Home(Mode.NIGHT, settle=False, has_upstairs=True)
+    home.see("lounge")
+    home.wait(4 * 3600)
+    home.open("back")
+    home.see("lounge", False)
+    home.see("lounge")
+    home.wait(46)
+    assert home.level == "warning" and not home.all(SirenOn)
+
+
+def test_saving_settings_does_not_make_a_stuck_sensor_new():
+    home = Home(Mode.NIGHT, settle=False, **NO_UPSTAIRS)
+    home.see("hall")
+    home.wait(4 * 3600)
+    names = {"hall_1", "front_contact"}
+    home.engine.reconfigure(home.config, 1_800_000_000.0 + home.t, names, {"front": names})
+    home.see("hall")
+    home.wait(600)
+    home.open("front")
+    assert home.level == "entry"
+
+
+def test_a_loose_door_that_stands_open_is_worth_getting_up_for():
+    home = Home(Mode.NIGHT, has_upstairs=True)
+    rattle(home, 90, 1)
+    home.log.clear()
+    home.open("front")
+    home.wait(290)
+    assert not home.all(Tell)
+    home.wait(3600)
+    assert home.tells == ["stands_open"] and home.tell("stands_open").urgent
+    home.see("hall")  # However much later.
+    home.wait(80)
+    assert home.all(SirenOn)
+
+
+def test_a_loose_door_takes_nothing_from_another():
+    home = Home(Mode.NIGHT, has_upstairs=True)
+    rattle(home, 90, 1)
+    home.open("back")
+    home.wait(50)
+    home.open("front")
+    home.open("front", False)
+    home.see("hall")
+    assert home.level == "break_in"

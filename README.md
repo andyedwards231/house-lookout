@@ -129,9 +129,9 @@ These are choices made to avoid false alarms. Each one means something is missed
 - At night, a door that opens within a minute of someone being downstairs is a quiet message, not a countdown.
 - When someone has gone out at night, the same door opening again within 10 minutes is taken to be them coming back.
 - With **pets** on, movement alone never sounds a siren. A camera or sensor that recognises people has to see someone, on two devices, or a door has to open.
-- A door that keeps opening by itself, in the wind perhaps, wakes you once. After that you only hear about it if something moves inside.
+- A door that keeps opening by itself, in the wind perhaps, gives one urgent alert and then a quiet message. For the next 4 hours you only hear about it if it stands open for 5 minutes or something moves inside. Sirens then come after a countdown, and at night a warning too.
 - If someone sits still downstairs for 10 minutes after another person has gone up, getting up can give the spoken 30 second warning. Say it's you, or add a presence sensor to that room.
-- If the last person's phone leaves while Night is on, Night stays on until morning. Then Away takes over, if nothing has moved indoors.
+- If the last person's phone leaves while Night is on, Night stays on until morning. Then Away takes over, if nothing has moved indoors. If something has, Lookout turns off and tells you that everyone is out.
 - With no sensor upstairs, someone who gets in at night without opening a door you've chosen is only in the history.
 - Alerts for iPhones and Android phones need the Home Assistant app, signed in. Home Assistant can't always tell if a phone never got one, so choose more than one phone.
 - If Home Assistant restarts during an alarm, sirens stop and stay off, and you get an urgent alert. Night and Away carry on.

@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import hmac
 import logging
+import os
 import re
 import secrets
 import time
@@ -64,9 +65,12 @@ class Code:
 
     async def async_load(self) -> None:
         """Load the saved hash."""
+        there = await self._hass.async_add_executor_job(os.path.exists, self._store.path)
         try:
             if saved := await self._store.async_load():
                 self._saved = bytes.fromhex(saved["salt"]), bytes.fromhex(saved["hash"])
+            else:  # Home Assistant puts a file it can't read aside, and says nothing.
+                self.damaged = there
         except HomeAssistantError, KeyError, TypeError, ValueError:
             self.damaged = True
             _LOGGER.error("The saved code can't be used. Set a new one in Setup.")

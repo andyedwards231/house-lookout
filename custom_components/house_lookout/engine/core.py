@@ -50,9 +50,8 @@ HAND_SIREN_SECONDS = 60
 CAR_SECONDS = 300
 OUT_SECONDS = 12 * 3600  # Longer ago than this, whoever went out isn't still out.
 TRAP_SECONDS = 300  # After a door with no code, movement inside is a break-in for this long.
-LOOSE_SECONDS = 7200  # A door that opens again this soon, with nobody seen, may be the wind.
-STUCK_SECONDS = 1800  # Seen without a break for this long says nothing about who opened a door.
-BLOCKED_SECONDS = 7200  # Seen for this long keeps inside from being watched. People should know.
+LOOSE_SECONDS = 4 * 3600  # A door with no code that opens again this soon may be the wind.
+STUCK_SECONDS = 3 * 3600  # Seen without a break for this long may be a stuck sensor. Films end.
 ONE_SIGN_SECONDS = 600
 CHECKING_SECONDS = 600
 BREAK_IN_SECONDS = 1800  # With nothing seen.
@@ -75,6 +74,7 @@ class Engine:
         self._out: list[Action] = []
         self._real = now  # The caller's time. A late tick works through earlier ones.
         self._started = memory is None
+        self._since: tuple[float, dict[tuple[str, str], float]] = 0.0, {}  # See reconfigure.
         self._unreadable = False
         self._s = State(now=now, since=now)
         if memory is not None:
@@ -143,6 +143,9 @@ class Engine:
         self._advance(now)
         self._s.now = now
         self._use(config)
+        s = self._s
+        since = {(a, d): on.at for a, devices in s.seen.items() for d, on in devices.items()}
+        self._since = now, since
         self._forget_seen(now)  # Whoever is seen now is told again.
         if devices is not None:
             self._keep_only(devices, doors or {})
@@ -239,6 +242,9 @@ class Engine:
                     yield quiet_from + BREAK_IN_SECONDS, self._end_inner
             elif inner.ends is not None:
                 yield inner.ends, self._stage_ends
+        for device, loose in s.loose.items():
+            if loose.again and not loose.stands and device in s.open.get(loose.area, ()):
+                yield loose.at + TRAP_SECONDS, lambda device=device: self._stands_open(device)
         for area, told in s.cars.items():
             yield told + CAR_SECONDS, lambda area=area: self._car_over(area)
         for area, track in s.tracks.items():
@@ -342,7 +348,9 @@ class Engine:
             track.count = self._count(area.id, s.now)
             track.at = s.now
         if event.on:
-            devices[event.device] = On(event.person, at=s.now)
+            when, since = self._since
+            began = since.get((area.id, event.device), s.now) if s.now - when < 2 else s.now
+            devices[event.device] = On(event.person, at=began)
             if track is not None and event.person:
                 track.person = True
         else:
@@ -524,9 +532,12 @@ class Engine:
         if s.mode is Mode.AWAY or s.inside == "watching":
             return self._leaving()
         inside = [area for area in self._config.areas if area.kind is Kind.INSIDE]
+        seen = any(self._seen_lately(area.id) for area in inside)
         if inside and s.went_up > s.went_in and s.mode is Mode.NIGHT:
-            return False  # They went back up, so this door isn't them.
-        if any(self._seen_lately(area.id) for area in inside):
+            # They went back up, so this door isn't them. But a sensor lets go within a minute or
+            # two, so one that still sees somebody much later has found another.
+            return seen and s.now - s.went_up > UPSTAIRS_SECONDS
+        if seen:
             return True
         # Upstairs isn't the door, so it's only a guess for a home with nothing better.
         moved = s.moved_anywhere if inside else s.upstairs_moved
@@ -547,7 +558,7 @@ class Engine:
             device
             for area in self._inside_areas()
             for device, on in s.seen.get(area.id, {}).items()
-            if now - on.at >= BLOCKED_SECONDS
+            if now - on.at >= STUCK_SECONDS
         ]
 
     def _leaving(self) -> bool:
@@ -643,7 +654,7 @@ class Engine:
             return
         seen = [each for a in self._inside_areas() for each in self._seen_lately(a.id)]
         loose = s.loose.get(device)
-        if loose and s.now - loose.at <= LOOSE_SECONDS and not seen:
+        if loose and s.now - loose.told <= LOOSE_SECONDS and not seen:
             self._keeps_opening(loose, device)
             return
         self._ask_code(area.id, device, seen)
@@ -654,7 +665,7 @@ class Engine:
         Nobody is woken again for the door alone, but movement inside soon after it still counts.
         """
         s = self._s
-        if s.inner is not None and s.inner.trap:
+        if s.inner is not None and s.inner.trap and s.inner.device == device:
             self._end_inner()  # From now on whoever comes in gets the time to put in the code.
         if not loose.again:
             loose.again = True
@@ -663,12 +674,30 @@ class Engine:
         elif s.now - loose.at > TRAP_SECONDS:  # The history needn't have each time.
             self._record("opened", area=loose.area, params={"device": device})
         loose.at = s.now
+        loose.stands = False
+
+    def _stands_open(self, device: str) -> None:
+        """The wind may have opened it, but an open door is worth getting up for."""
+        s = self._s
+        loose = s.loose[device]
+        loose.stands = True
+        incident = self._new_incident()
+        params = {"device": device}
+        night = s.mode is Mode.NIGHT
+        self._tell(
+            "stands_open", Level.URGENT, loose.area, incident, urgent=True, speak=night, **params
+        )
+        self._do(Snapshot(loose.area, incident))
+        self._record("stands_open", Level.URGENT, loose.area, incident, params)
 
     def _ask_code(self, area: str, device: str, seen: list[str], loose: bool = False) -> None:
         s = self._s
+        s.loose.pop(device, None)  # Whether it's the wind is for this time to say.
         inner = self._need_inner(area, device)
         # Someone downstairs just now, though another has moved upstairs since, may be the one.
         near = s.moved_anywhere is not None and s.now - s.moved_anywhere <= INDOORS_SECONDS
+        # So may someone a sensor has seen for hours, on the sofa or asleep downstairs.
+        near = near or any(s.seen.get(a.id) for a in self._inside_areas())
         inner.roused = near or (inner.roused and inner.door)
         inner.moved_area = inner.moved_device = None
         inner.door = True
@@ -729,10 +758,10 @@ class Engine:
             return
         inner = s.inner
         for device, loose in s.loose.items():
-            if inner is not None and inner.level in SERIOUS:
+            if inner is not None and (inner.trap or inner.level in SERIOUS):
                 break
-            if loose.again and s.now - loose.at <= TRAP_SECONDS:
-                del s.loose[device]
+            standing = device in s.open.get(loose.area, ())
+            if loose.again and (standing or s.now - loose.at <= TRAP_SECONDS):
                 self._ask_code(loose.area, device, [event.device], loose=True)
                 s.inner.moved_area, s.inner.moved_device = area.id, event.device
                 self._add_area(area.id)
@@ -972,7 +1001,8 @@ class Engine:
             inner.ends = self._s.now + TRAP_SECONDS
             inner.trap = not inner.arrived
             if inner.trap and inner.door:
-                self._s.loose[inner.device] = Loose(self._s.now, inner.area)
+                now = self._s.now
+                self._s.loose[inner.device] = Loose(now, inner.area, told=now)
             params = {"device": inner.device}
             self._tell(
                 "door_no_code", Level.URGENT, inner.area, inner.incident, urgent=True, **params
