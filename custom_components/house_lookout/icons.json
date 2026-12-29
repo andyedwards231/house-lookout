@@ -1,0 +1,55 @@
+{
+  "entity": {
+    "alarm_control_panel": {
+      "panel": {
+        "default": "mdi:shield-home",
+        "state": {
+          "disarmed": "mdi:shield-off-outline",
+          "armed_away": "mdi:shield-lock",
+          "armed_night": "mdi:shield-moon",
+          "arming": "mdi:shield-sync-outline",
+          "pending": "mdi:shield-key",
+          "triggered": "mdi:shield-alert"
+        }
+      }
+    },
+    "binary_sensor": {
+      "outside": {
+        "default": "mdi:account-off-outline",
+        "state": {
+          "on": "mdi:account-eye"
+        }
+      },
+      "practice": {
+        "default": "mdi:school-outline"
+      }
+    },
+    "button": {
+      "test": {
+        "default": "mdi:clipboard-check-outline"
+      }
+    },
+    "event": {
+      "alert": {
+        "default": "mdi:bell-alert"
+      }
+    },
+    "sensor": {
+      "status": {
+        "default": "mdi:shield-check",
+        "state": {
+          "seen": "mdi:account-eye",
+          "lingering": "mdi:account-clock",
+          "urgent": "mdi:alert",
+          "entry": "mdi:key-alert",
+          "warning": "mdi:alert-octagon",
+          "break_in": "mdi:shield-alert",
+          "checking": "mdi:help-circle"
+        }
+      },
+      "reason": {
+        "default": "mdi:text"
+      }
+    }
+  }
+}

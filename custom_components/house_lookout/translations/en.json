@@ -4,11 +4,99 @@
     "step": {
       "user": {
         "title": "Add House Lookout",
-        "description": "This adds a Lookout page to the sidebar for everyone. Nothing is chosen for you. An administrator sets it up on that page."
+        "description": "This adds a Lookout page to the sidebar for everyone, with house pages and home security. Nothing is chosen for you, and nothing is guarded yet. An administrator sets it up on that page."
       }
     },
     "abort": {
       "single_instance_allowed": "House Lookout has already been added."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "outside": {
+        "name": "Someone outside"
+      },
+      "fault": {
+        "name": "Needs attention"
+      },
+      "practice": {
+        "name": "Practice",
+        "state": {
+          "on": "Practising",
+          "off": "Not practising"
+        }
+      }
+    },
+    "button": {
+      "test": {
+        "name": "Test everything quietly"
+      }
+    },
+    "event": {
+      "alert": {
+        "name": "Latest alert",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "lingering": "Someone is staying outside",
+              "still_there": "Still outside",
+              "car_opened": "Car opened",
+              "car_unlocked": "Car not locked",
+              "entry": "Waiting for the code",
+              "door_no_code": "Door opened and no code",
+              "left_open": "Left open",
+              "went_out": "Someone went out",
+              "one_sign": "Movement inside",
+              "more_inside": "More movement inside",
+              "pet_or_person": "Pet or person inside",
+              "warning": "Warning before the sirens",
+              "break_in": "Possible break-in",
+              "restarted_during": "Restarted during an alert",
+              "fault": "Device not working",
+              "low_battery": "Low battery",
+              "everyone_out": "Everyone is out",
+              "welcome_home": "Welcome home",
+              "practice_over": "Practice finished"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "reason": {
+        "name": "Reason"
+      },
+      "status": {
+        "name": "Status",
+        "state": {
+          "quiet": "Quiet",
+          "seen": "Someone outside",
+          "lingering": "Someone staying outside",
+          "urgent": "Needs a look now",
+          "entry": "Waiting for the code",
+          "warning": "Warning before the sirens",
+          "break_in": "Possible break-in",
+          "checking": "Is everything OK?"
+        }
+      }
+    }
+  },
+  "issues": {
+    "damaged_settings": {
+      "title": "Lookout isn’t guarding anything",
+      "description": "The saved security settings couldn’t be used. The old file has been kept. Open Lookout’s Setup to choose everything again, or restore a backup."
+    },
+    "missing_devices": {
+      "title": "Something Lookout uses is missing",
+      "description": "These are no longer in Home Assistant, so Lookout can’t use them: {names}. Open Lookout’s Setup to choose others or take them out."
+    },
+    "nobody_can_turn_off": {
+      "title": "Nobody can turn Lookout off",
+      "description": "No code has been set, and every administrator’s account belongs to a wall tablet, which always needs the code. Open Lookout’s Setup and set a code."
+    },
+    "not_started": {
+      "title": "Lookout’s security couldn’t start",
+      "description": "Nothing is being guarded. Restart Home Assistant. If this comes back, the log says why."
     }
   }
 }

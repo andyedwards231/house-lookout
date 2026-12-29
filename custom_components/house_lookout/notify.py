@@ -103,6 +103,14 @@ class Phones:
             self._stop = None
         self._live.clear()
 
+    async def async_finish(self, seconds: float = 3) -> None:
+        """Give alerts on their way a moment, then give up on them."""
+        tasks = [task for tasks in self._sending.values() for task in tasks]
+        if tasks:
+            _, late = await asyncio.wait(tasks, timeout=seconds)
+            for task in late:
+                task.cancel()
+
     @callback
     def update(self, settings: dict[str, Any]) -> None:
         """Use new settings."""

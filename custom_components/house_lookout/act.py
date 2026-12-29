@@ -695,6 +695,8 @@ class Lights:
         for lit in self._lit.values():
             if lit.task:
                 lit.task.cancel()
+        for task in self._going.values():
+            task.cancel()
         self._lit.clear()
         self._follow()
 
@@ -977,6 +979,7 @@ class Actor:
         self.sirens = Sirens(hass, self.faults, player, now)
         self.lights = Lights(hass, self.faults)
         self.speech = Speech(hass, self.faults, player, self.sirens)
+        self._sending: set[asyncio.Task[None]] = set()
 
     @callback
     def update(self, settings: dict[str, Any]) -> None:
@@ -991,6 +994,8 @@ class Actor:
         """Turn the sirens off and stop everything else."""
         self.speech.stop()
         self.lights.stop()
+        for task in self._sending:
+            task.cancel()
         await self.sirens.async_stop()
 
     @callback
@@ -1135,7 +1140,9 @@ class Actor:
             else:
                 self.faults.good(key)
 
-        self.hass.async_create_background_task(send(), f"{DOMAIN} {key}")
+        task = self.hass.async_create_background_task(send(), f"{DOMAIN} {key}")
+        self._sending.add(task)
+        task.add_done_callback(self._sending.discard)
 
     # ---------- Tests ----------
 
@@ -1182,17 +1189,29 @@ class Actor:
             results.append(_result("A light", False, "It can’t be found."))
         return results
 
-    async def async_test_all(self, phones: Any = None) -> list[Result]:
-        """Test everything but the outside sirens. phones is the Phones of notify.py."""
+    async def async_test_all(self, phones: Any = None, quiet: bool = False) -> list[Result]:
+        """Test everything but the outside sirens. phones is the Phones of notify.py.
+
+        quiet also leaves out whatever Lookout can't turn down.
+        """
+        loud = "Left out, because it can’t be made quiet. Test it in Setup."
         areas = self.settings.get("areas") or ()
         outside = {self._found(each): None for area in areas for each in area.get("sirens") or ()}
         results = []
         for each in self.settings.get("sirens") or ():  # One at a time, to tell them apart.
-            if (entity_id := self._found(each)) is None or entity_id not in outside:
+            entity_id = self._found(each)
+            if entity_id and entity_id in outside:
+                continue
+            if quiet and entity_id and not self._turns_down(entity_id):
+                results.append(_result(_name(self.hass, entity_id), True, loud))
+            else:
                 results += await self.async_test_siren(each)
         speakers = {self._found(each): each for each in self._speakers()}
-        for each in speakers.values():
-            results += await self.async_test_speaker(each)
+        for entity_id, each in speakers.items():
+            if quiet and entity_id and not self._turns_down(entity_id):
+                results.append(_result(_name(self.hass, entity_id), True, loud))
+            else:
+                results += await self.async_test_speaker(each)
         results += await self._test_lights(
             ref for area in areas for ref in area.get("lights") or ()
         )
@@ -1203,6 +1222,13 @@ class Actor:
             name = _name(self.hass, entity_id) if entity_id else "An outside siren"
             results.append(_result(name, True, left_out))
         return results
+
+    def _turns_down(self, entity_id: str) -> bool:
+        """Whether a siren or speaker can be made quiet."""
+        if entity_id.startswith("siren."):
+            return bool(_features(self.hass, entity_id) & _SIREN_VOLUME)
+        player = self.speech._player(entity_id)
+        return bool(player and _features(self.hass, player) & _PLAYER_VOLUME)
 
     def _speakers(self) -> list[dict[str, Any]]:
         return [

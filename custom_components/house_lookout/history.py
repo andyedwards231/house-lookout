@@ -99,8 +99,12 @@ class History:
         practice: bool = False,
         why: list[dict[str, Any]] | None = None,
         end: float | None = None,
+        mode: str | None = None,
     ) -> str:
-        """Add an event and return its ID. `why` is a list of {"at", "text"}."""
+        """Add an event and return its ID. `why` is a list of {"at", "text"}.
+
+        `mode` is for a change of mode: what it was changed to.
+        """
         event_id = secrets.token_hex(8)
         self._events[event_id] = {
             "id": event_id,
@@ -115,6 +119,8 @@ class History:
             "incident": incident,
             "pictures": [],
         }
+        if mode:
+            self._events[event_id]["mode"] = mode
         while len(self._events) > _MOST_EVENTS:
             del self._events[next(iter(self._events))]
         self._save_later(level)
@@ -126,6 +132,19 @@ class History:
         if event := self._events.get(event_id):
             event["end"] = end
             event["text"] = text or event["text"]
+            self._save_later(event["level"])
+
+    @callback
+    def end(self, event_id: str, at: float) -> None:
+        """Say when an event ended, unless that is known already."""
+        if (event := self._events.get(event_id)) and event["end"] is None:
+            self.close(event_id, at)
+
+    @callback
+    def change(self, event_id: str, **new: Any) -> None:
+        """Change what an event came to: its key, level, text or practice."""
+        if event := self._events.get(event_id):
+            event.update(new)
             self._save_later(event["level"])
 
     @callback

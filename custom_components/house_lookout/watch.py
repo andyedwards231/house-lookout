@@ -127,6 +127,29 @@ class Watch:
         self._links.stop()
         self._startup.stop()
 
+    @property
+    def devices(self) -> int:
+        """How many devices are followed."""
+        return len({sensor.device for sensor in self._sensors.values()})
+
+    def follows(self, device: str) -> bool:
+        """Whether a device from an event is still one of those chosen."""
+        return any(device in (sensor.key, sensor.device) for sensor in self._sensors.values())
+
+    def sees(self, area: str) -> bool | None:
+        """Whether a person is seen in an area now. False is only movement, None is nothing."""
+        seen = [seer.person for seer in self._seers.values() if seer.area == area and seer.on]
+        return True in seen if seen else None
+
+    @callback
+    def again(self) -> None:
+        """Say once more who is seen now, because the rules forget it with new settings."""
+        for seer in self._seers.values():
+            if seer.on and seer.area is None:
+                self._tell(Upstairs(True, seer.device))
+            elif seer.on:
+                self._tell(Seen(seer.area, seer.device, True, seer.person))
+
     def name(self, device: str) -> str:
         """What people call a device from an event."""
         if device in self._sensors:
