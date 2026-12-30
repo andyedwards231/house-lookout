@@ -35,7 +35,7 @@ TELL = (
     "went_out more_inside pet_or_person restarted_during quieter everyone_out welcome_home car_unlocked practice_over low_battery"
 ).split()
 RECORD = (
-    "seen left went_out welcome moving_inside would_sirens sirens_timed_out mode fault_over "
+    "seen left went_out welcome moving_inside moving_lights would_sirens sirens_timed_out mode fault_over "
     "restarted break_in fault hand_siren opened alerts_on stop all_ok sound_again its_me fine "
     "going_out stop_hand_siren came_back"
 ).split()

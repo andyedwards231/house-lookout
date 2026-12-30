@@ -18,6 +18,8 @@ class On:
     person: bool = False
     counts: bool = True  # False when it was already on as the mode was turned on.
     at: When = 0.0
+    # Perhaps only the lights, so it doesn't count yet. If it's still going then, it does.
+    lights_until: When | None = None
 
 
 @dataclass(slots=True)
@@ -107,6 +109,7 @@ class State:
     open: dict[str, list[str]] = field(default_factory=dict)
     recheck: list[str] = field(default_factory=list)  # Open before a restart. May have closed.
     changed: dict[str, When] = field(default_factory=dict)
+    lights: dict[str, When] = field(default_factory=dict)  # When they were last switched.
     failed: dict[str, str | None] = field(default_factory=dict)
     failed_before: list[str] = field(default_factory=list)  # A restart: may be working again.
     car_away: list[str] = field(default_factory=list)

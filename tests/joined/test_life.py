@@ -3,6 +3,9 @@
 import asyncio
 from unittest.mock import patch
 
+from homeassistant.const import EVENT_CALL_SERVICE
+from homeassistant.core import Context
+
 from custom_components.house_lookout.const import DOMAIN
 
 from .conftest import CODE
@@ -441,3 +444,32 @@ async def test_a_stuck_disk_never_holds_up_the_sirens(home):
         assert home.lookout.now() - began <= 2.1
         await home.ok("sam", "security/press", press="stop")
         assert home.hass.states.get("siren.hall").state == "off"
+
+
+async def test_lights_that_an_automation_turns_off(home):
+    """The camera in the hall takes the change of light for movement."""
+    hall = next(area for area in home.settings["areas"] if area["id"] == "hall")
+    hall["room_lights"] = [home.ref("light.lamp", "on")]
+    await home.start()
+    await away(home)
+
+    async def off(context):
+        """What an entity does when it's asked."""
+        home.hass.bus.async_fire(
+            EVENT_CALL_SERVICE, {"domain": "light", "service": "turn_off"}, context=context
+        )
+        home.hass.states.async_set("light.lamp", "off", context=context)
+        await home.settle()
+
+    await off(Context())
+    await home.wait(1, 1)
+    await home.blip("hall", 3)
+    await home.wait(700, 20)
+    assert home.titles == [] and home.level == "quiet"
+    texts = [event["text"] for event in await home.history()]
+    assert "Movement in the hall, just after the lights changed" in texts
+
+    # The same movement when the light was switched at the wall.
+    home.say("light.lamp", "on")
+    await home.blip("hall", 3)
+    assert home.titles == ["Movement in the hall"]

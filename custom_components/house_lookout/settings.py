@@ -51,6 +51,7 @@ type Settings = dict[str, Any]
 
 STEPS = ("seen", "first", "second", "entry", "break_in", "over")
 PRESETS = {"relaxed": (60, 240), "balanced": (30, 120), "strict": (15, 60)}
+AREA_USES = ("people", "movement", "opens", "cameras", "lights", "room_lights", "location")
 # Which kinds of entity each choice may use.
 SENSORS = ("binary_sensor",)
 OPENS = ("binary_sensor", "lock", "cover")
@@ -176,6 +177,7 @@ _SHAPE = {
             _opt("opens", list): _refs(OPENS),
             _opt("cameras", list): _refs(("camera",)),
             _opt("lights", list): _refs(LIGHTS),
+            _opt("room_lights", list): _refs(LIGHTS),
             _opt("location", list): _refs(("device_tracker",)),
             _opt("times", None): vol.Any(
                 None, {vol.Required("first"): _FIRST, vol.Required("second"): _SECOND}
@@ -251,6 +253,7 @@ _WORDS = {
     "opens": "doors and windows",
     "cameras": "cameras",
     "lights": "lights",
+    "room_lights": "lights that can set off the camera",
     "location": "location",
     "times": "times",
     "first": "first alert",
@@ -356,7 +359,7 @@ class Link(NamedTuple):
 def links(settings: Settings) -> Iterator[Link]:
     """Walk through every link in the settings."""
     for area in settings["areas"]:
-        for use in ("people", "movement", "opens", "cameras", "lights", "location"):
+        for use in AREA_USES:
             for ref in area[use]:
                 yield Link(use, area, ref)
         for sounder in area["sirens"]:
@@ -420,6 +423,14 @@ def device_key(hass: HomeAssistant, ref: Ref) -> str:
     if entry.area_id and (device is None or entry.area_id != device.area_id):
         return f"{entry.device_id}/{entry.area_id}"
     return entry.device_id
+
+
+def on_a_camera(hass: HomeAssistant, device: str) -> bool:
+    """Whether what a device_key names is a camera, so light can look like movement to it."""
+    entries = er.async_entries_for_device(
+        er.async_get(hass), device.partition("/")[0], include_disabled_entities=True
+    )
+    return any(entry.domain == "camera" for entry in entries)
 
 
 def ref_name(hass: HomeAssistant, ref: Ref) -> str:
@@ -911,6 +922,14 @@ def setup_checks(
             )
             problems.append(("location", text))
         problems += [("location", text) for text in _old_locations(hass, area["location"])]
+        if area["room_lights"] and not any(
+            on_a_camera(hass, device_key(hass, ref)) for ref in area["movement"]
+        ):
+            text = (
+                "None of the movement sensors chosen here belongs to a camera, so the lights "
+                "that can set off the camera make no difference. Take them out."
+            )
+            problems.append(("room_lights", text))
         if area["hand_siren"] and not area["sirens"]:
             text = "The siren button is on, but no siren has been chosen for it."
             problems.append(("sirens", text))

@@ -145,7 +145,7 @@ const more = (setup, about, body) => {
 
 /* ---------- Steps ---------- */
 
-const USES = [["cameras", "camera"], ["people", "person sensor"], ["movement", "movement sensor"], ["opens", "door sensor"], ["location", "tracker"], ["lights", "light"]];
+const USES = [["cameras", "camera"], ["people", "person sensor"], ["movement", "movement sensor"], ["opens", "door sensor"], ["location", "tracker"], ["lights", "light"], ["room_lights", "light"]];
 export function areaUses(options, area) {
   const some = (count, word) => (count ? [count > 1 ? plural(count, word) : word] : []);
   const kindOf = (ref) => (domainOf(ref.entity_id) === "lock" ? "lock" : findRef(options, ref)?.device_class === "window" ? "window sensor" : "door sensor");
@@ -178,6 +178,7 @@ function areaPage(context, area) {
     ${car ? "" : spots}
     ${list("cameras", "Which camera shows it?", area.cameras.length > 1 ? "For live pictures and alerts. The first is the main one." : "For live pictures and alerts.", "Add a camera")}
     ${list("lights", "Which lights come on?", "Only at night or when it’s dark.", "Add a light")}
+    ${list("room_lights", "Which lights can set off the camera?", "When Home Assistant switches one of these, the camera’s movement alone only counts if it’s still going 15 seconds later. People and other sensors count at once.", "Add a light", "lights")}
     ${field("when", "When is it watched?", "", choice(setup, `${path}/when`, "When is it watched?", [["both", "Night and Away"], ["night", "Night only"], ["away", "Away only"]], area.when, nightWarning(area, setup.draft)))}
     ${asks(area, "hand_siren") ? field("hand_siren", "Can a siren sound here?", "Outside, a siren never sounds by itself.", choice(setup, `${path}/hand_siren`, "Can a siren sound here?", [[true, "When I hold the button"], [false, "Never"]], area.hand_siren)) : ""}
     ${asks(area, "hand_siren") && area.hand_siren ? field("sirens", "Which siren?", "Only for this area.", sounds(context, `${path}/sirens`, "sirens", "Add a siren or speaker")) : ""}`}`;

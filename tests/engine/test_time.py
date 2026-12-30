@@ -90,7 +90,10 @@ def test_events_between_late_ticks_are_in_order():
 
 
 def test_wake_at_names_every_deadline():
-    """Looking only when told to gives the same as looking every second."""
+    """Looking only when told to gives the same as looking all the time.
+
+    Every half second, because movement counts at half the speed of a person.
+    """
     for seed in range(5):
         homes = [Home(NIGHT, has_upstairs=True), Home(NIGHT, has_upstairs=True)]
         for home in homes:
@@ -100,8 +103,8 @@ def test_wake_at_names_every_deadline():
                 if home is homes[0]:
                     home.wait(wait)
                 else:
-                    for _ in range(wait):
-                        home.late(1)
+                    for _ in range(wait * 2):
+                        home.late(0.5)
                 something(home, rng)
         assert homes[0].log == homes[1].log
 

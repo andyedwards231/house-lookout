@@ -43,13 +43,13 @@ export const KINDS = {
 };
 /** The questions that matter for each kind of area. Anything else is cleared when it is saved. */
 const OUTSIDE = ["people", "movement", "cameras", "lights", "times", "hand_siren"];
-const ASKS = { front: OUTSIDE, private: OUTSIDE, car: ["opens", "location", ...OUTSIDE], way_in: ["opens", ...OUTSIDE], inside: ["people", "movement", "cameras"] };
+const ASKS = { front: OUTSIDE, private: OUTSIDE, car: ["opens", "location", ...OUTSIDE], way_in: ["opens", ...OUTSIDE], inside: ["people", "movement", "cameras", "room_lights"] };
 export const asks = (area, question) => Boolean(ASKS[area.kind]?.includes(question));
 
 export const PRESETS = { relaxed: [60, 240], balanced: [30, 120], strict: [15, 60] };
 export const STEPS = { siren_minutes: [1, 10, 1], entry_seconds: [15, 120, 15], first: [15, 300, 15], second: [30, 600, 30], volume: [10, 100, 10], days: [1, 60, 1], history_days: [1, 60, 1] };
 
-export const newArea = () => ({ id: newId(), name: "", kind: "", when: "both", people: [], movement: [], opens: [], cameras: [], lights: [], location: [], times: null, hand_siren: false, sirens: [] });
+export const newArea = () => ({ id: newId(), name: "", kind: "", when: "both", people: [], movement: [], opens: [], cameras: [], lights: [], room_lights: [], location: [], times: null, hand_siren: false, sirens: [] });
 const untouched = (area) => JSON.stringify({ ...area, id: "" }) === JSON.stringify({ ...newArea(), id: "" });
 
 /* ---------- What can be chosen ---------- */
@@ -108,7 +108,7 @@ export function candidates(hass, options, draft, picker, most = 60) {
   const possible = listed(options).filter((each) => domains.includes(domain(each)) && !used.has(each.entity_id));
   const offered = all ? possible : possible.filter(sensible);
   const area = path.startsWith("areas/") ? follow(draft, path.split("/").slice(0, 2).join("/"))?.item : null;
-  const rooms = new Set(area ? ["people", "movement", "opens", "cameras", "lights"].flatMap((key) => area[key]).map((ref) => findRef(options, ref)?.area).filter(Boolean) : []);
+  const rooms = new Set(area ? ["people", "movement", "opens", "cameras", "lights", "room_lights"].flatMap((key) => area[key]).map((ref) => findRef(options, ref)?.area).filter(Boolean) : []);
   const place = area?.name.trim().toLowerCase();
   const near = (each) => rooms.has(each.area) || Boolean(place && `${roomName(hass, each.area)} ${words(each)}`.toLowerCase().includes(place));
   const now = (each) => {
@@ -197,7 +197,7 @@ export function tidy(settings) {
   const sounds = (list) => list.map((each) => ({ ...each, sound: isPlayer(each) ? trim(each.sound) || null : null }));
   draft.areas = draft.areas.filter((area) => !untouched(area)).map((area) => {
     const kept = { ...area, name: trim(area.name) };
-    for (const key of ["people", "movement", "opens", "cameras", "lights", "location"]) if (!asks(area, key)) kept[key] = [];
+    for (const key of ["people", "movement", "opens", "cameras", "lights", "room_lights", "location"]) if (!asks(area, key)) kept[key] = [];
     if (!asks(area, "times")) kept.times = null;
     if (!asks(area, "hand_siren")) kept.hand_siren = false;
     kept.sirens = kept.hand_siren ? sounds(kept.sirens) : [];

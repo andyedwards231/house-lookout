@@ -125,6 +125,9 @@ These replace whatever above says otherwise.
 19. **Nobody answered "Is everything OK?"** When CHECKING ends by itself, a quiet Tell `still_on` says Lookout is still on.
 20. **After a restart** an urgent alert keeps looking for its phones for 3 minutes. If what was remembered can't be read, Lookout is Off and an urgent Tell `lost_track` says so. A code that was set and has gone, or can't be read, is on the page and in a quiet Tell `code_lost`.
 
+21. **Lights.** A camera can take a change of light for movement. `LightsChanged(area)` says that Home Assistant itself has just switched one of the area's `room_lights`. While inside is `watching`, a Seen with `picture` (only movement, from a device that has a camera) in the next 15 s doesn't count. It's only recorded, as `moving_lights`, and means nothing to a door that opens. If it's still going 15 s after the lights changed, it counts from then. More lights don't put that off. It counts at once if it's a person, comes from any other kind of sensor, or comes during a countdown, within 300 s of a door with no code, or within `pair_seconds` of a sign from another device. A light switched at the wall sends nothing, because someone is there: `watch.py` tells them apart by the context of recent service calls, and when it can't tell, sends nothing.
+22. **A person, a moment later.** A device that sees movement and then says it's a person is told again with `person`, and counts as a person from then. Whoever was there already as the mode was turned on still doesn't count.
+
 **How often people may be disturbed.** In the pretend months, with upstairs sensors and everyone behaving normally: no sirens, and at most about 3 urgent alerts a month, with or without pets. Every urgent alert left over must be one a person would agree with.
 
 ## 3. Settings
@@ -141,6 +144,7 @@ Stored in `house_lookout.security`. A link to an entity is a `Ref`, exactly as i
     "opens": [Ref],     // binary_sensor, lock, cover. For way_in and car
     "cameras": [Ref],   // The first is the main one
     "lights": [Ref],    // light, switch
+    "room_lights": [Ref], // light, switch. For inside: can set off the camera
     "location": [Ref],  // device_tracker. For car
     "times": null,      // or {"first": 30, "second": 120}
     "hand_siren": false,

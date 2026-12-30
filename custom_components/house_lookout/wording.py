@@ -243,6 +243,7 @@ _HISTORY: dict[str, str] = {
     "more_inside": "Another sensor noticed movement {place}",
     "pet_or_person": "Movement {place}, maybe a pet or a robot vacuum",
     "moving_inside": "Movement {place}",
+    "moving_lights": "Movement {place}, just after the lights changed",
     "break_in": "Possible break-in{where}",
     "would_sirens": "Practice: the sirens would have sounded",
     "sirens": "Sirens turned on",
@@ -275,7 +276,7 @@ _NAMELESS = dict.fromkeys(
     "A door",
 )
 
-_INSIDE = {"one_sign", "moving_inside", "more_inside", "pet_or_person"}
+_INSIDE = {"one_sign", "moving_inside", "moving_lights", "more_inside", "pet_or_person"}
 _ON = {
     "driveway", "drive", "path", "patio", "porch", "balcony", "terrace", "decking", "deck",
     "roof", "landing", "stairs", "lawn", "pavement", "street", "road", "veranda",

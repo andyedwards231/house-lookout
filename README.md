@@ -46,6 +46,8 @@ Open **Lookout** and choose **Set up Lookout**. Only administrators can. There a
    | Way in | A door or window with a sensor | Gives you time to enter your code |
    | Inside | A room with a movement or presence sensor | Can help confirm a break-in |
 
+   For a room with a camera, also choose the **lights that can set off the camera** if automations switch any. Then a light going off by itself isn't taken for movement.
+
 2. **Alerts and sirens.** Choose the sirens for a break-in, the speakers that talk at night and the phones to tell. A speaker can play a siren sound. Press **Test quietly** next to each one.
 3. **Night and Away.** Say who lives here and what tracks them: a person, a phone, or another tracker such as Life360. Choose when Night and Away come on, and set a code.
    - **What shows it's you at night?** Add a movement sensor on the landing or in a bedroom if you have one. Without one, Lookout can't tell you from a burglar at night, so movement downstairs only counts after a door has opened.
@@ -131,6 +133,7 @@ These are choices made to avoid false alarms. Each one means something is missed
 - At night, a door that opens within a minute of someone being downstairs is a quiet message, not a countdown.
 - When someone has gone out at night, the same door opening again within 10 minutes is taken to be them coming back.
 - With **pets** on, movement alone never sounds a siren. A camera or sensor that recognises people has to see someone, on two devices, or a door has to open.
+- A camera indoors can take lights going on or off for movement. If you choose those lights in its area, camera movement in the 15 seconds after Home Assistant switches one only goes in the history, unless it's still going when they're up. A person, any other sensor, or movement after a door opens counts at once. So do lights switched at the wall, because someone is standing there. If a camera is all that notices someone, and can't tell it's a person, you hear up to 15 seconds later.
 - A door that keeps opening by itself, in the wind perhaps, gives one urgent alert and then a quiet message. For the next 4 hours you only hear about it if it stands open for 5 minutes or something moves inside. Sirens then come after a countdown, and at night a warning too.
 - If someone sits still downstairs for 10 minutes after another person has gone up, getting up can give the spoken 30 second warning. Say it's you, or add a presence sensor to that room.
 - If the last person's phone leaves while Night is on, Night stays on until morning. Then Away takes over, if nothing has moved indoors. If something has, Lookout turns off and tells you that everyone is out.

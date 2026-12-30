@@ -12,12 +12,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
+from homeassistant.const import EVENT_CALL_SERVICE
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, State, callback
+from homeassistant.core import Event as BusEvent
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
-from .engine.types import Device, Event, Opened, Seen, Upstairs
+from .engine.types import Device, Event, LightsChanged, Opened, Seen, Upstairs
 from .settings import (
     Links,
     Settings,
@@ -25,6 +27,7 @@ from .settings import (
     answering,
     device_key,
     links,
+    on_a_camera,
     ref_key,
     ref_name,
 )
@@ -32,6 +35,7 @@ from .settings import (
 _CHECK = timedelta(seconds=5)
 _LOST = 20  # A sensor that goes silent for longer isn't seeing anyone any more.
 _RETURNING = 60  # The parts of a device come back one by one.
+_ORDERED = 10  # Home Assistant says who changed an entity for 5 seconds after they did.
 _SEES = ("people", "movement", "upstairs")
 _GUARDS = (*_SEES, "opens", "cameras", "sirens")  # Whose silence people must hear about.
 
@@ -73,6 +77,75 @@ class _Seer:
     person: bool = False
 
 
+class RoomLights:
+    """Tells the rules when Home Assistant itself switches a light a camera can see.
+
+    A light changed by an automation, an app or a voice has the context of the service call
+    that changed it. One changed at the wall has a context nobody has seen before, and isn't
+    told, because someone is standing there.
+    """
+
+    def __init__(
+        self, hass: HomeAssistant, settings: Settings, tell: Callable[[Event], None]
+    ) -> None:
+        """Prepare."""
+        self._hass = hass
+        self._tell = tell
+        self._areas: dict[str, list[str]] = {}
+        chosen = [link for link in links(settings) if link.use == "room_lights"]
+        for _, area, ref in chosen:
+            self._areas.setdefault(ref_key(ref), []).append(area["id"])
+        self._links = Links(hass, [link.ref for link in chosen], self._said)
+        self._was: dict[str, tuple[str, Any]] = {}
+        self._orders: dict[str, float] = {}  # The contexts of recent service calls.
+        self._stop: CALLBACK_TYPE | None = None
+
+    @callback
+    def start(self) -> None:
+        """Begin following, if any were chosen."""
+        if not self._areas:
+            return
+        self._links.start()
+        for key in self._areas:
+            state = self._links.state(key)
+            if answering(state):
+                self._was[key] = self._look(state)
+        self._stop = self._hass.bus.async_listen(EVENT_CALL_SERVICE, self._called)
+
+    @callback
+    def stop(self) -> None:
+        """Stop following."""
+        self._links.stop()
+        if self._stop:
+            self._stop()
+            self._stop = None
+
+    @staticmethod
+    def _look(state: State) -> tuple[str, Any]:
+        return state.state, state.attributes.get("brightness")
+
+    @callback
+    def _called(self, event: BusEvent) -> None:
+        now = dt_util.utcnow().timestamp()
+        self._orders.pop(event.context.id, None)  # So the oldest is always first.
+        self._orders[event.context.id] = now
+        while now - next(iter(self._orders.values())) > _ORDERED:
+            del self._orders[next(iter(self._orders))]
+
+    @callback
+    def _said(self, key: str, state: State | None) -> None:
+        if not answering(state):
+            return
+        before, self._was[key] = self._was.get(key), self._look(state)
+        if before in (None, self._was[key]):
+            return
+        at = self._orders.get(state.context.id)
+        if at is None or dt_util.utcnow().timestamp() - at > _ORDERED:
+            return
+        for area in self._areas[key]:
+            self._tell(LightsChanged(area))
+
+
 class Watch:
     """Follows every chosen device and calls back with one event at a time."""
 
@@ -105,6 +178,7 @@ class Watch:
             alone = [door.device for door in doors].count(sensor.device) == 1
             sensor.door = sensor.device if alone else sensor.key
         self._links = Links(hass, [link.ref for link in chosen], self._said)
+        self._room_lights = RoomLights(hass, settings, tell)
         self._startup = Startup(hass)
         self._ready = False
         self._ok: dict[str, bool] = {}
@@ -118,6 +192,7 @@ class Watch:
         """Begin following. Events can come before this returns."""
         now = dt_util.utcnow().timestamp()
         self._startup.start()
+        self._room_lights.start()
         self._links.start()
         for sensor in self._sensors.values():
             sensor.silent_since = now  # So whatever is on already isn't news.
@@ -131,6 +206,7 @@ class Watch:
         while self._stops:
             self._stops.pop()()
         self._links.stop()
+        self._room_lights.stop()
         self._startup.stop()
 
     @property
@@ -167,7 +243,7 @@ class Watch:
             if seer.on and seer.area is None:
                 self._tell(Upstairs(True, seer.device))
             elif seer.on:
-                self._tell(Seen(seer.area, seer.device, True, seer.person))
+                self._tell(self._seen(seer))
 
     def name(self, device: str) -> str:
         """What people call a device from an event."""
@@ -255,7 +331,11 @@ class Watch:
             if seer.area is None:
                 self._tell(Upstairs(on, seer.device))
             else:
-                self._tell(Seen(seer.area, seer.device, on, person))
+                self._tell(self._seen(seer))
+
+    def _seen(self, seer: _Seer) -> Seen:
+        picture = seer.on and not seer.person and on_a_camera(self._hass, seer.device)
+        return Seen(seer.area, seer.device, seer.on, seer.person, picture)
 
     # ----- Silence -----
 

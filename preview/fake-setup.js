@@ -26,7 +26,7 @@ export const blank = () => ({
 });
 
 export const ref = (id) => ({ id: `reg-${id.replace(".", "-")}`, entity_id: id });
-const area = (id, name, kind, rest) => ({ id, name, kind, when: "both", people: [], movement: [], opens: [], cameras: [], lights: [], location: [], times: null, hand_siren: false, sirens: [], ...rest });
+const area = (id, name, kind, rest) => ({ id, name, kind, when: "both", people: [], movement: [], opens: [], cameras: [], lights: [], room_lights: [], location: [], times: null, hand_siren: false, sirens: [], ...rest });
 export const full = () => ({
   ...blank(),
   areas: [

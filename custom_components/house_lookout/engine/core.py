@@ -25,6 +25,7 @@ from .types import (
     LightFlash,
     LightOn,
     LightRestore,
+    LightsChanged,
     Mode,
     ModeIs,
     Opened,
@@ -53,6 +54,7 @@ TRAP_SECONDS = 300  # After a door with no code, movement inside is a break-in f
 LOOSE_SECONDS = 4 * 3600  # A door with no code that opens again this soon may be the wind.
 STUCK_SECONDS = 3 * 3600  # Seen without a break for this long may be a stuck sensor. Films end.
 ONE_SIGN_SECONDS = 600
+LIGHTS_SECONDS = 15  # A camera can take a change of light for movement for this long.
 CHECKING_SECONDS = 600
 BREAK_IN_SECONDS = 1800  # With nothing seen.
 SHOT_SECONDS = 10
@@ -96,6 +98,8 @@ class Engine:
                 self._set_mode(event.mode, event.by, event.automatic)
             case Seen():
                 self._seen(event)
+            case LightsChanged():
+                self._s.lights[event.area] = now
             case Opened():
                 self._opened(event)
             case Upstairs():
@@ -242,6 +246,13 @@ class Engine:
                     yield quiet_from + BREAK_IN_SECONDS, self._end_inner
             elif inner.ends is not None:
                 yield inner.ends, self._stage_ends
+        for area, devices in s.seen.items():
+            for device, on in devices.items():
+                if on.lights_until is not None:
+                    yield (
+                        on.lights_until,
+                        lambda area=area, device=device: self._not_the_lights(area, device),
+                    )
         for device, loose in s.loose.items():
             if loose.again and not loose.stands and device in s.open.get(loose.area, ()):
                 yield loose.at + TRAP_SECONDS, lambda device=device: self._stands_open(device)
@@ -341,7 +352,10 @@ class Engine:
         if area is None or not self._usable(event.device):
             return
         devices = s.seen.setdefault(area.id, {})
-        if event.on == (event.device in devices):
+        before = devices.get(event.device)
+        # Cameras often notice movement first, and a moment later that it's a person.
+        now_a_person = before is not None and event.on and event.person and not before.person
+        if event.on == (before is not None) and not now_a_person:
             return  # It has said so already.
         track = s.tracks.get(area.id)
         if track is not None:
@@ -350,8 +364,11 @@ class Engine:
         if event.on:
             when, since = self._since
             began = since.get((area.id, event.device), s.now) if s.now - when < 2 else s.now
-            devices[event.device] = On(event.person, at=began)
-            if track is not None and event.person:
+            if now_a_person:
+                began = before.at
+            counts = before is None or before.counts or area.kind is Kind.INSIDE
+            devices[event.device] = On(event.person, counts, began)
+            if track is not None and event.person and counts:
                 track.person = True
         else:
             del devices[event.device]
@@ -359,9 +376,14 @@ class Engine:
         if self._watched(area):
             s.last_seen = s.now
         if area.kind is Kind.INSIDE:
-            self._seen_inside(area, event)
+            if event.on and self._perhaps_lights(area, event):
+                devices[event.device].lights_until = s.lights[area.id] + LIGHTS_SECONDS
+                self._record("moving_lights", area=area.id, params={"device": event.device})
+            elif event.on or before.lights_until is None:
+                self._seen_inside(area, event)
         elif event.on:
-            self._seen_outside(area, event)
+            if devices[event.device].counts:
+                self._seen_outside(area, event)
         elif track is not None:
             self._gone_quiet(area.id, track)
 
@@ -547,7 +569,11 @@ class Engine:
         """What sees someone there now. Not a sensor that is stuck, or sees someone asleep."""
         now = self._s.now
         seen = self._s.seen.get(area, {})
-        return [device for device, on in seen.items() if now - on.at <= STUCK_SECONDS]
+        return [
+            device
+            for device, on in seen.items()
+            if now - on.at <= STUCK_SECONDS and on.lights_until is None
+        ]
 
     def _blocked(self, now: float) -> list[str]:
         """What has kept inside from being watched at Night for so long that people should know."""
@@ -676,6 +702,11 @@ class Engine:
         loose.at = s.now
         loose.stands = False
 
+    def _just_opened_again(self, device: str, loose: Loose) -> bool:
+        """Whether movement inside now may be somebody who came in through it."""
+        standing = device in self._s.open.get(loose.area, ())
+        return loose.again and (standing or self._s.now - loose.at <= TRAP_SECONDS)
+
     def _stands_open(self, device: str) -> None:
         """The wind may have opened it, but an open door is worth getting up for."""
         s = self._s
@@ -697,7 +728,11 @@ class Engine:
         # Someone downstairs just now, though another has moved upstairs since, may be the one.
         near = s.moved_anywhere is not None and s.now - s.moved_anywhere <= INDOORS_SECONDS
         # So may someone a sensor has seen for hours, on the sofa or asleep downstairs.
-        near = near or any(s.seen.get(a.id) for a in self._inside_areas())
+        near = near or any(
+            on.lights_until is None
+            for a in self._inside_areas()
+            for on in s.seen.get(a.id, {}).values()
+        )
         inner.roused = near or (inner.roused and inner.door)
         inner.moved_area = inner.moved_device = None
         inner.door = True
@@ -741,6 +776,33 @@ class Engine:
 
     # ---------- Inside ----------
 
+    def _perhaps_lights(self, area: Area, event: Seen) -> bool:
+        """Whether this may be a camera noticing that Home Assistant switched the lights.
+
+        A person, another kind of sensor, or anything beside a door or another sign always
+        counts at once. That matters because a burglar can set off automatic lights.
+        """
+        s = self._s
+        if event.person or not event.picture or s.inside != "watching" or not self._watched(area):
+            return False
+        switched = s.lights.get(area.id)
+        if switched is None or s.now - switched >= LIGHTS_SECONDS:
+            return False
+        if s.inner is not None and (s.inner.trap or s.inner.level in SERIOUS):
+            return False
+        if any(self._just_opened_again(device, loose) for device, loose in s.loose.items()):
+            return False
+        pair = self._config.pair_seconds
+        return not any(
+            device != event.device and s.now - sign.at <= pair for device, sign in s.signs.items()
+        )
+
+    def _not_the_lights(self, area: str, device: str) -> None:
+        """It has gone on for too long to be the lights, so now it counts."""
+        self._s.seen[area][device].lights_until = None
+        if area in self._areas:
+            self._seen_inside(self._areas[area], Seen(area, device, True))
+
     def _seen_inside(self, area: Area, event: Seen) -> None:
         s = self._s
         s.moved_anywhere = s.now
@@ -760,8 +822,7 @@ class Engine:
         for device, loose in s.loose.items():
             if inner is not None and (inner.trap or inner.level in SERIOUS):
                 break
-            standing = device in s.open.get(loose.area, ())
-            if loose.again and (standing or s.now - loose.at <= TRAP_SECONDS):
+            if self._just_opened_again(device, loose):
                 self._ask_code(loose.area, device, [event.device], loose=True)
                 s.inner.moved_area, s.inner.moved_device = area.id, event.device
                 self._add_area(area.id)
@@ -1323,6 +1384,7 @@ class Engine:
         s.seen = {area: devices for area, devices in s.seen.items() if area in self._areas}
         s.open = {area: doors for area, doors in s.open.items() if area in self._areas}
         s.changed = {area: when for area, when in s.changed.items() if area in self._areas}
+        s.lights = {area: when for area, when in s.lights.items() if area in self._areas}
         s.car_away = [area for area in s.car_away if area in self._areas]
         s.failed = {d: area for d, area in s.failed.items() if area is None or area in self._areas}
         if s.inside == "off":

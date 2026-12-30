@@ -21,6 +21,7 @@ from lookout_rules.types import (  # noqa: E402
     Area,
     Config,
     Kind,
+    LightsChanged,
     Mode,
     Opened,
     Press,
@@ -107,6 +108,14 @@ class Home:
 
     def see(self, area: str, on: bool = True, person: bool = True, device: str = "") -> list:
         return self.send(Seen(area, device or f"{area}_1", on, person))
+
+    def flicker(self, area: str = "hall", on: bool = True, device: str = "cam") -> list:
+        """A camera notices movement, and can't say it's a person."""
+        return self.send(Seen(area, device, on, False, picture=on))
+
+    def lights(self, area: str = "hall") -> list:
+        """Home Assistant switches a light."""
+        return self.send(LightsChanged(area))
 
     def blip(self, area: str, person: bool = True, device: str = "") -> list:
         return self.see(area, True, person, device) + self.see(area, False, person, device)

@@ -61,7 +61,7 @@ test("a new area has only its times chosen, and lists only offer", async () => {
   for (const kind of ["front", "private", "car", "way_in", "inside"]) {
     await page.set(`areas/${area.id}/kind`, kind);
     for (const { data } of page.controls().filter((each) => each.data.do === "setup-pick")) { await page.press("pick", { key: data.key }); assert.ok(page.html); await page.press("unpick"); }
-    assert.deepEqual(plain(area), { id: area.id, name: "", kind, when: "both", people: [], movement: [], opens: [], cameras: [], lights: [], location: [], times: null, hand_siren: false, sirens: [] });
+    assert.deepEqual(plain(area), { id: area.id, name: "", kind, when: "both", people: [], movement: [], opens: [], cameras: [], lights: [], room_lights: [], location: [], times: null, hand_siren: false, sirens: [] });
   }
 });
 
@@ -95,7 +95,7 @@ test("a flat with one camera and one phone", async () => {
   assert.equal(page.setup.step, "modes");
   assert.deepEqual(page.fake.settings, {
     ...blank(), night: { phones: ["phone1"], speakers: [] },
-    areas: [{ id, name: "Balcony", kind: "private", when: "both", people: [ref("binary_sensor.drive_camera_person")], movement: [], opens: [], cameras: [ref("camera.drive")], lights: [], location: [], times: null, hand_siren: false, sirens: [] }],
+    areas: [{ id, name: "Balcony", kind: "private", when: "both", people: [ref("binary_sensor.drive_camera_person")], movement: [], opens: [], cameras: [ref("camera.drive")], lights: [], room_lights: [], location: [], times: null, hand_siren: false, sirens: [] }],
   });
   assert.ok(!page.html.includes("Car reminder"));
   await page.press("next");
@@ -115,7 +115,7 @@ test("a full home, built a tap at a time", async () => {
     assert.equal(page.setup.area, null, page.setup.problem);
     return page.setup.draft.areas.at(-1);
   };
-  const empty = { when: "both", people: [], movement: [], opens: [], cameras: [], lights: [], location: [], times: null, hand_siren: false, sirens: [] };
+  const empty = { when: "both", people: [], movement: [], opens: [], cameras: [], lights: [], room_lights: [], location: [], times: null, hand_siren: false, sirens: [] };
   const drive = await add("Driveway", "front", async (path) => {
     await page.choose(`${path}/people`, "binary_sensor.drive_camera_person");
     await page.choose(`${path}/movement`, "binary_sensor.drive_camera_motion");
@@ -135,7 +135,11 @@ test("a full home, built a tap at a time", async () => {
     await page.choose(`${path}/people`, "binary_sensor.drive_camera_person");
   });
   const door = await add("Front door", "way_in", (path) => page.choose(`${path}/opens`, "binary_sensor.front_door"));
-  const hall = await add("Hallway", "inside", (path) => page.choose(`${path}/movement`, "binary_sensor.hall_motion"));
+  const hall = await add("Hallway", "inside", async (path) => {
+    await page.choose(`${path}/movement`, "binary_sensor.hall_motion");
+    assert.ok(page.html.includes("Which lights can set off the camera?") && !page.html.includes("Which lights come on?"));
+    await page.choose(`${path}/room_lights`, "light.porch");
+  });
 
   await page.press("next");
   await page.choose("sirens", "siren.kitchen_camera");
@@ -197,7 +201,7 @@ test("a full home, built a tap at a time", async () => {
       { ...empty, id: drive.id, name: "Driveway", kind: "front", people: [ref("binary_sensor.drive_camera_person")], movement: [ref("binary_sensor.drive_camera_motion")], cameras: [ref("camera.drive")], lights: [ref("light.floodlight")], times: { first: 45, second: 120 }, hand_siren: true, sirens: [{ id: drive.sirens[0].id, ref: ref("siren.drive_camera"), volume: 80, sound: null }] },
       { ...empty, id: car.id, name: "Car", kind: "car", opens: [ref("lock.car"), ref("binary_sensor.car_boot")], location: [ref("device_tracker.car")], people: [ref("binary_sensor.drive_camera_person")] },
       { ...empty, id: door.id, name: "Front door", kind: "way_in", opens: [ref("binary_sensor.front_door")] },
-      { ...empty, id: hall.id, name: "Hallway", kind: "inside", movement: [ref("binary_sensor.hall_motion")] },
+      { ...empty, id: hall.id, name: "Hallway", kind: "inside", movement: [ref("binary_sensor.hall_motion")], room_lights: [ref("light.porch")] },
     ],
     sirens: [{ id: sound[0].id, ref: ref("siren.kitchen_camera"), volume: 80, sound: null }, { id: sound[1].id, ref: ref("media_player.bedroom"), volume: 70, sound: "media-source://pretend/loud.mp3" }],
     siren_minutes: 4,

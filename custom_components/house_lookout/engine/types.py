@@ -87,6 +87,14 @@ class Seen:
     device: str
     on: bool
     person: bool = False
+    picture: bool = False  # Only a camera's movement, which a change of light can set off.
+
+
+@dataclass(frozen=True, slots=True)
+class LightsChanged:
+    """Home Assistant itself has just switched a light that this area's camera can see."""
+
+    area: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,7 +161,18 @@ class Quieten:
     area: str
 
 
-type Event = SetMode | Seen | Opened | Upstairs | Arrived | CarHome | Device | Pressed | Quieten
+type Event = (
+    SetMode
+    | Seen
+    | LightsChanged
+    | Opened
+    | Upstairs
+    | Arrived
+    | CarHome
+    | Device
+    | Pressed
+    | Quieten
+)
 
 
 # ---------- Out ----------

@@ -18,7 +18,8 @@ from .engine.types import Level, Record, Snapshot
 from .history import History
 
 _BY_AREA = ("seen", "lingering", "still_there", "quieter", "left")
-_REPEATS = ("seen", "moving_inside")  # With nothing else to say, more of the same is one event.
+# With nothing else to say, more of the same is one event.
+_REPEATS = ("seen", "moving_inside", "moving_lights")
 _TOGETHER = 600
 _MOST = 50  # Incidents remembered.
 _LEVELS = list(Level)
