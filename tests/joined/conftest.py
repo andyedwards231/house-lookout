@@ -137,10 +137,15 @@ class Home:
 
     # ---------- Time ----------
 
+    async def turn(self) -> None:
+        """Let files and everything else get on. A job that ends at once wouldn't by itself."""
+        await self.hass.async_add_executor_job(lambda: None)
+        await asyncio.sleep(0)
+
     async def settle(self) -> None:
         await self.hass.async_block_till_done(wait_background_tasks=False)
         for _ in range(12):  # Files are written, and actions wait for that.
-            await self.hass.async_add_executor_job(lambda: None)
+            await self.turn()
             await self.hass.async_block_till_done(wait_background_tasks=False)
 
     async def wait(self, seconds: float, step: float = 5) -> None:
@@ -190,14 +195,13 @@ class Home:
     async def during(self, work: Any) -> Any:
         """Let time go on until something is done."""
         done = asyncio.ensure_future(work)
-        for _ in range(400):
+        while True:
             for _ in range(5):
-                await self.hass.async_add_executor_job(lambda: None)
+                await self.turn()
             if done.done():
-                break
+                return await done
             self.freezer.tick(0.2)
             async_fire_time_changed(self.hass)
-        return await done
 
     async def restart(self, crash: bool = True, sounding: str | None = None) -> None:
         """Stop and start again. After a crash, only what was on disk by then is there."""

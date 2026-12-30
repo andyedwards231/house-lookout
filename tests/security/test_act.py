@@ -148,10 +148,13 @@ async def test_off_wins_while_still_saving(home, make, hass_storage):
 async def test_off_wins_over_a_turn_on_that_lands_late(hass, home, make, hass_storage):
     """The turn-on can't be called back, and reaches the siren after the off."""
 
+    landed = []
+
     async def late(call):
         async def land():
             await asyncio.sleep(0.15)
             home.obey(call)
+            landed.append(home.state("siren.hall"))
 
         hass.async_create_background_task(land(), "late")
         await asyncio.sleep(1000)
@@ -162,7 +165,8 @@ async def test_off_wins_over_a_turn_on_that_lands_late(hass, home, make, hass_st
     await until(lambda: home.sent("siren.turn_on"))
     actor.do(SirenOff())
     await until(lambda: home.sent("siren.turn_off"), 0.1)  # Not held up by the turn-on.
-    await until(lambda: home.state("siren.hall") == "on")
+    await until(lambda: landed)
+    assert landed == ["on"]  # Only for a moment, so it's noted as it happens.
     await until(lambda: home.state("siren.hall") == "off")
     await until(lambda: saved(hass_storage) == {})
     assert home.state("siren.hall") == "off"
