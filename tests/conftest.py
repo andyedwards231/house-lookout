@@ -1,7 +1,12 @@
 """A small pretend house, in a real Home Assistant test runtime."""
 
+import asyncio
+import faulthandler
+import gc
 import importlib.util
+import os
 import sys
+import threading
 from pathlib import Path
 from types import ModuleType
 
@@ -22,6 +27,42 @@ from custom_components.house_lookout.layout import (  # noqa: E402
 )
 
 KEY = f"{DOMAIN}.layout"
+STUCK = 120  # Seconds. No test takes nearly as long, even on a slow computer.
+
+
+def pytest_configure(config):
+    """Keep a way to print that pytest doesn't hold back."""
+    config.stuck_output = os.fdopen(os.dup(2), "w")
+
+
+def _stop_if_stuck(name, finished, output):
+    if finished.wait(STUCK):
+        return
+    print(f"\n\nSTUCK for {STUCK} seconds: {name}", file=output, flush=True)
+
+    def tell(loop):
+        for task in asyncio.all_tasks(loop):
+            asyncio.print_call_graph(task, file=output)
+            print(file=output, flush=True)
+
+    for each in gc.get_objects():
+        if isinstance(each, asyncio.BaseEventLoop) and each.is_running():
+            each.call_soon_threadsafe(tell, each)
+    threading.Event().wait(3)
+    faulthandler.dump_traceback(file=output)
+    os._exit(3)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol(item):
+    """Time stands still in many tests, so a stuck one would never end by itself."""
+    finished = threading.Event()
+    watching = (item.nodeid, finished, item.config.stuck_output)
+    threading.Thread(target=_stop_if_stuck, args=watching, daemon=True).start()
+    try:
+        return (yield)
+    finally:
+        finished.set()
 
 
 @pytest.fixture(autouse=True, scope="session")
