@@ -1,5 +1,5 @@
 // House Lookout: the Edit page. Changes are made to a draft, and nothing is saved until Save.
-import { domainOf, esc, humanise, nameOf } from "./logic.js";
+import { domainOf, esc, humanise, nameOf, short } from "./logic.js";
 import { icon } from "./views.js";
 
 export const SECTIONS = {
@@ -17,6 +17,8 @@ const USES = {
   forecast: ["forecast", "climate"], energy: ["cost_electricity", "cost_gas", "rate", "demand", "rates_today", "rates_tomorrow"],
   water: ["water_meter", "water_flow", "water_problem", "water_time", "water_camera"],
 };
+const LIMITS = { high: "Turn “Using now” yellow above", very_high: "Turn “Using now” red above" };
+const POWERS = [300, 500, 800, 1000, 1200, 1500, 2000, 2500, 3000, 4000, 5000, 7500, 10000, 15000];
 const READINGS = { temperature: "Temperature", humidity: "Humidity", light_level: "Light level" };
 const STYLES = { toggle: "On and off switch", slider: "Slider", target: "Set with − and +" };
 const THEMES = { home_assistant: "Same as Home Assistant", auto: "Dark after sunset", light: "Light", dark: "Dark" };
@@ -152,9 +154,10 @@ export function findEntities(hass, domains, query, most = 60) {
   return { shown: matches.slice(0, most), more: Math.max(0, matches.length - most) };
 }
 
-/** What still needs a name before the draft can be saved. */
+/** What still needs putting right before the draft can be saved. */
 export function unnamed(draft) {
   for (const [key, word] of [["rooms", "room"], ["cars", "car"], ["places", "place"]]) if (draft[key].some((item) => !item.name?.trim())) return `Give every ${word} a name first.`;
+  if (draft.limits && draft.limits.very_high <= draft.limits.high) return "“Using now” has to turn red at a higher level than it turns yellow.";
   return null;
 }
 
@@ -239,6 +242,11 @@ function carsEditor(hass, draft) {
   }).join("")}${draft.cars.length < 6 ? button("pick", "cars/+", "Add a car by its battery", "d") : ""}`;
 }
 
+function limitsEditor(limits) {
+  const choices = [...new Set([...POWERS, ...Object.values(limits)])].sort((a, b) => a - b);
+  return `<div class="box">${Object.entries(LIMITS).map(([key, label]) => `<label class="name">${label}<select data-number data-select="limits/${key}">${choices.map((power) => `<option value="${power}" ${power === limits[key] ? "selected" : ""}>${power < 1000 ? `${power} W` : `${short(power / 1000, 2)} kW`}</option>`).join("")}</select></label>`).join("")}<p class="q sm">It changes after 30 seconds, so short bursts are ignored.</p></div>`;
+}
+
 function details(hass, draft, ui) {
   const { section, room: roomId } = ui.editor;
   if (section === "household") return peopleEditor(hass, draft);
@@ -247,7 +255,7 @@ function details(hass, draft, ui) {
     const room = draft.rooms.find((each) => each.id === roomId);
     return room ? roomEditor(hass, draft, room, ui) : roomList(draft);
   }
-  return `<h2>${SECTIONS[section][0]}</h2><div>${USES[section].map((key) => field(hass, `slots/${key}`, SLOTS[key], draft.slots[key])).join("")}</div>`;
+  return `<h2>${SECTIONS[section][0]}</h2><div>${USES[section].map((key) => field(hass, `slots/${key}`, SLOTS[key], draft.slots[key])).join("")}</div>${section === "status" && draft.slots.demand ? limitsEditor(draft.limits) : ""}`;
 }
 
 function picker(hass, ui) {

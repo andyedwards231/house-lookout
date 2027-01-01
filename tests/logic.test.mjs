@@ -289,6 +289,59 @@ test("the forecast needs real points and knows the overnight low", () => {
   assert.equal(L.forecast(state("sensor.f", "unavailable", { forecast: rows }), NOW, ZONE), null);
 });
 
+test("the forecast says when heat is expected, and only if it knows", () => {
+  const rows = (heat) => Array.from({ length: 289 }, (_, i) => ({ datetime: new Date(NOW + i * 5 * L.MINUTE).toISOString(), temperature: 14, heating_demand_percent: heat(i) }));
+  const look = (heat, now = NOW) => L.forecast(state("sensor.f", 14, { forecast: rows(heat) }), now, ZONE);
+  const at = (i) => NOW + i * 5 * L.MINUTE;
+  const two = look((i) => (i < 3 || (i >= 100 && i < 101) || i >= 280 ? 20 : 0));
+  assert.deepEqual(two.heat, [{ start: at(0), end: at(3) }, { start: at(100), end: at(101) }, { start: at(280), end: at(288) }]);
+  L.useHome(home(), null);
+  const words = (heat) => L.heatWords(look(heat), NOW, ZONE);
+  assert.match(words((i) => (i < 12 ? 20 : 0)), /^Heating until /);
+  assert.match(words((i) => (i >= 12 ? 20 : 0)), /^Heating from /);
+  assert.equal(words(() => 20), "Heating now");
+  assert.equal(words(() => 0), "No heating expected");
+  assert.equal(look(() => undefined).heat, null);
+  assert.equal(words(() => undefined), "");
+  assert.equal(L.heatWords(null, NOW, ZONE), "");
+});
+
+test("the heating is only coloured while it is really heating", () => {
+  const climate = (value, extra = {}) => state("climate.a", value, { temperature: 19.5, ...extra });
+  const asks = (value, percent) => state("sensor.h", value, { current_heating_demand_percent: percent });
+  assert.equal(L.heatingNow(climate("heat", { hvac_action: "heating" })), true);
+  assert.equal(L.heatingNow(climate("heat", { hvac_action: "idle" }), asks("high", 40)), false);
+  assert.equal(L.heatingNow(climate("heat"), asks("high", 38)), true);
+  assert.equal(L.heatingNow(climate("heat"), asks("high", 0)), false);
+  assert.equal(L.heatingNow(climate("heat"), undefined, asks("14", 12)), true);
+  for (const one of [undefined, climate("unavailable"), climate("off")]) assert.equal(L.heatingNow(one, asks("high", 38)), false);
+  assert.equal(L.heatingNow(climate("heat"), asks("unavailable", 38)), false);
+  const [tile] = L.statusItems(home(climate("heat"), asks("high", 38)), { climate: "climate.a", heating_status: "sensor.h" }, [], NOW);
+  assert.deepEqual([tile.label, tile.value, tile.tone], ["Heating now", "High, 19.5°", "warm"]);
+});
+
+test("the electricity being used turns yellow, then red, above the chosen limits", () => {
+  const limits = { high: 800, very_high: 1200 };
+  const level = (value, unit = "W") => L.usageLevel(state("sensor.d", value, { unit_of_measurement: unit }), limits);
+  assert.deepEqual([0, -500, 800, 801, 1200, 1201].map((value) => level(value)), ["", "", "", "hot", "hot", "red"]);
+  assert.deepEqual([level(0.9, "kW"), level(1.3, "kW"), level("unavailable")], ["hot", "red", null]);
+  assert.equal(L.usageLevel(state("sensor.d", 900), undefined), null);
+});
+
+test("a short burst of electricity doesn’t change the colour", () => {
+  const first = L.steady(null, "", NOW);
+  assert.deepEqual(first, { level: "", since: null });
+  const burst = L.steady(first, "red", NOW);
+  assert.deepEqual(burst, { level: "", since: NOW });
+  assert.deepEqual(L.steady(burst, "", NOW + 10_000), first);
+  // Moving between yellow and red doesn’t start the wait again.
+  const still = L.steady(burst, "hot", NOW + 20_000);
+  assert.deepEqual(still, burst);
+  assert.deepEqual(L.steady(still, "red", NOW + L.USAGE_WAIT), { level: "red", since: null });
+  assert.equal(L.steady({ level: "red", since: null }, null, NOW).level, null);
+  assert.equal(L.steady({ level: null, since: null }, "hot", NOW).level, "hot");
+});
+
 test("colours follow Home Assistant, the sun, or neither", () => {
   const hass = { ...home(state("sun.sun", "below_horizon")), themes: { darkMode: false } };
   assert.deepEqual(["home_assistant", "auto", "light", "dark"].map((theme) => L.isDark(hass, theme)), [false, true, false, true]);

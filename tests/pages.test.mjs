@@ -106,3 +106,26 @@ test("no long dashes in the wording, and no made-up figures in the product", asy
   for (const name of (await readdir(folder, { recursive: true })).filter((each) => /\.(js|json|py)$/.test(each))) assert.ok(!/\u2014/.test(await readFile(new URL(name, folder), "utf8")), name);
   for (const name of ["views.js", "panel.js", "logic.js"]) assert.ok(!/\bexample\b/i.test(await readFile(new URL(`frontend/${name}`, folder), "utf8")), name);
 });
+
+test("the limits for the electricity being used can be chosen, and have to be in order", async () => {
+  const home = new FakeHome({ now: NOW });
+  const editor = await editing(home, { section: "status" });
+  editor.draft.limits = { high: 850, very_high: 2000 };
+  const html = editView(context(home, { editor }));
+  assert.match(html, /data-select="limits\/high"/);
+  assert.match(html, /<option value="850" selected>850 W/);
+  assert.match(html, /<option value="2000" selected>2 kW/);
+  assert.equal(unnamed(editor.draft), null);
+  editor.draft.limits.very_high = 850;
+  assert.match(unnamed(editor.draft), /higher level/);
+  editor.draft.slots.demand = null;
+  assert.ok(!editView(context(home, { editor })).includes("limits/high"));
+});
+
+test("the Home page shades when heat is expected", () => {
+  const home = new FakeHome({ now: NOW });
+  assert.equal(pageView(context(home)).split('class="warmth edge"').length - 1, 2);
+  for (const row of home.states["sensor.forecast"].attributes.forecast) delete row.heating_demand_percent;
+  const html = pageView(context(home));
+  assert.ok(!html.includes("warmth") && !html.includes("eating expected"));
+});

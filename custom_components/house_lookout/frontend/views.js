@@ -1,6 +1,6 @@
 // House Lookout: the pages, as markup. Everything that comes from an entity goes through esc().
 import {
-  DASH, arrange, carView, cash, clock, controlView, costView, decimal, degrees, esc, faceLines, forecast, groupPeople, hasAny, hourMarks, lightsOn,
+  DASH, arrange, carView, cash, clock, controlView, costView, decimal, degrees, esc, faceLines, forecast, groupPeople, hasAny, heatWords, hourMarks, lightsOn,
   currencyNow, emptyTabs, longDate, nextRate, num, offline, packRows, percent, personNote, priceBars, priceNote, priceSlots, priceText, rateText, readPerson, roomView,
   short, shownSections, stateOf, statusItems, useHome, volume, waterStatus, waterWeek, watts, weatherLine,
 } from "./logic.js";
@@ -93,7 +93,12 @@ function heatChart(data, zone, height) {
     if (target !== null && Math.abs(place - target) < 18) place = target + 18;
     labels.push(`<span class="lab" style="right:0;top:${place.toFixed(0)}px">Outside</span>`);
   }
-  return `<div class="plot" style="height:${height}px"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Temperature forecast for inside, the target and outside">
+  const heat = (data.heat ?? []).map(({ start, end }) => {
+    const [left, width] = [x(start).toFixed(1), Math.max(3, x(end) - x(start)).toFixed(1)];
+    return `<rect class="warmth" x="${left}" y="0" width="${width}" height="100"/><rect class="warmth edge" x="${left}" y="97" width="${width}" height="3"/>`;
+  }).join("");
+  const times = (data.heat ?? []).map(({ start, end }) => `${clock(start, zone)} to ${clock(end, zone)}`).join(", ");
+  return `<div class="plot" style="height:${height}px"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Temperature forecast for inside, the target and outside${times ? `. Heating expected ${times}` : ""}">${heat}
     <path d="${line("target")}" class="target"/><path d="${line("outside")}" class="outside"/><path d="${line("inside")}" class="hall"/></svg>${labels.join("")}</div>${hours(hourMarks(data.start, data.end, zone))}`;
 }
 
@@ -101,15 +106,18 @@ function heating({ hass, layout, now, zone }, height) {
   const data = forecast(stateOf(hass, layout.slots.forecast), now, zone);
   const climate = stateOf(hass, layout.slots.climate);
   const inside = (offline(climate) ? null : num(climate.attributes.current_temperature)) ?? data?.points[0].inside ?? null;
-  const note = data ? [`<s>Inside ${degrees(inside)} now</s>`, data.overnight === null ? "" : `about ${degrees(data.overnight)} overnight`].filter(Boolean).join("<s>, </s>") : "";
+  const overnight = data && data.overnight !== null ? `about ${degrees(data.overnight)} overnight` : "";
+  const planned = heatWords(data, now, zone);
+  // Small screens leave out what is between <s> and </s>.
+  const note = !data ? "" : planned ? `${planned}${overnight && `<s>, ${overnight}</s>`}` : `<s>Inside ${degrees(inside)} now${overnight && ", "}</s>${overnight}`;
   return { note, chart: heatChart(data, zone, height) };
 }
 
 /* ---------- Home ---------- */
 
-function status({ hass, layout, now }, slots) {
-  const items = statusItems(hass, layout.slots, slots, now);
-  return !items.length ? "" : `<div class="stats" style="--count:${items.length}">${items.map((item) => `<div class="stat ${item.hot ? "hot" : ""}"><small>${item.label}</small><b title="${esc(item.value)}">${esc(item.value)}</b></div>`).join("")}</div>`;
+function status({ hass, layout, ui, now }, slots) {
+  const items = statusItems(hass, layout.slots, slots, now, ui.usage?.level);
+  return !items.length ? "" : `<div class="stats" style="--count:${items.length}">${items.map((item) => `<div class="stat ${item.tone}"><small>${item.label}</small><b title="${esc(item.value)}">${esc(item.value)}</b></div>`).join("")}</div>`;
 }
 
 function rooms({ hass, layout }) {

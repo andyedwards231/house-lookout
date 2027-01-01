@@ -1,5 +1,5 @@
 // House Lookout: the page itself. It listens to Home Assistant, redraws when something shown changes, and handles taps.
-import { MINUTE, command, controlView, esc, historyPoints, isDark, lightsOn, domainOf, safePicture, snap, stateOf, useHome, watched, weekStart } from "./logic.js";
+import { MINUTE, command, controlView, esc, historyPoints, isDark, lightsOn, domainOf, safePicture, snap, stateOf, steady, usageLevel, USAGE_WAIT, useHome, watched, weekStart } from "./logic.js";
 import { FONT, STYLE } from "./style.js";
 import { controlKey, everyone, notices, pageView, shownTabs, top } from "./views.js";
 import { alarmStage, alarmView, announce, asideView } from "./alarm.js";
@@ -77,7 +77,7 @@ export class HouseLookoutPage extends Base {
     super();
     this._ui = {
       tab: "home", room: null, menu: false, connected: true, waiting: "", message: null, problems: 0, badPictures: new Map(),
-      pending: {}, lightsBusy: false, water: null, camera: null, map: "loading", editor: null, setup: null,
+      pending: {}, lightsBusy: false, water: null, usage: null, camera: null, map: "loading", editor: null, setup: null,
     };
     this._layout = null;
     this._watch = new Set();
@@ -149,7 +149,7 @@ export class HouseLookoutPage extends Base {
     document.removeEventListener("visibilitychange", this._seen);
     window.removeEventListener("resize", this._resized);
     window.removeEventListener("location-changed", this._went);
-    for (const timer of [this._slow, this._minute, this._messageTimer]) clearTimeout(timer);
+    for (const timer of [this._slow, this._minute, this._messageTimer, this._usageTimer]) clearTimeout(timer);
     cancelAnimationFrame(this._frame);
     this._frame = null;
     for (const key of Object.keys(this._ui.pending)) this._settle(key);
@@ -217,6 +217,7 @@ export class HouseLookoutPage extends Base {
     if (first && this._ui.tab === "map") this._openMap();
     this._watch = watched(this._hass, layout);
     this._ui.problems = problems ?? 0;
+    this._ui.usage = null; // The limits or the sensor may have changed.
     const { editor } = this._ui;
     if (editor?.draft && !editor.saving && revision !== editor.revision) editor.conflict = true;
     if (meter !== layout.slots.water_meter) { this._ui.water = null; this._waterAt = 0; }
@@ -317,10 +318,21 @@ export class HouseLookoutPage extends Base {
     return { hass, layout: this._layout, ui: this._ui, now: Date.now(), zone: hass?.config?.time_zone, admin: Boolean(hass?.user?.is_admin), guard: this._guard.view, server: this._guard.server, shape: this._shape, tab: this._ui.editor || this._ui.setup ? null : this._ui.tab };
   }
 
+  /** The colour of "Using now". It waits a little, so look again when the wait is over. */
+  _usage() {
+    clearTimeout(this._usageTimer);
+    if (!this._layout) return;
+    const now = Date.now();
+    const usage = steady(this._ui.usage, usageLevel(stateOf(this._hass, this._layout.slots.demand), this._layout.limits), now);
+    this._ui.usage = usage;
+    if (usage.since !== null) this._usageTimer = setTimeout(() => this._draw(), usage.since + USAGE_WAIT - now + 50);
+  }
+
   _paint() {
     if (!this._body || !this._hass) return;
     this._ui.connected = this._hass.connected !== false;
     useHome(this._hass, this._layout); // The alarm screens need the clock setting too, even with no house pages.
+    this._usage();
     const context = this._context();
     const { ui, guard } = context;
     const editing = ui.editor && context.admin;
@@ -541,7 +553,7 @@ export class HouseLookoutPage extends Base {
     const { target } = event;
     if (this._ui.setup) { setupActions.change.call(this, target.dataset, event); return; }
     if (target.dataset.day !== undefined) { target.held = !this._guard.pickDay(target.value); return; }
-    const { slide, select, area, tick } = target.dataset;
+    const { slide, select, area, tick, number } = target.dataset;
     if (slide) {
       target.held = false;
       const view = this._find(slide);
@@ -557,7 +569,7 @@ export class HouseLookoutPage extends Base {
       const path = select ?? tick;
       const at = path.lastIndexOf("/");
       const owner = at < 0 ? editor.draft : follow(editor.draft, path.slice(0, at)).item;
-      owner[path.slice(at + 1)] = tick ? target.checked : target.value;
+      owner[path.slice(at + 1)] = tick ? target.checked : number !== undefined ? Number(target.value) : target.value;
     } else { this._draw(); return; }
     this._touch();
   }

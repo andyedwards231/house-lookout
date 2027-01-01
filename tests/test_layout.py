@@ -254,6 +254,10 @@ BAD = {
     "section missing": lambda layout: layout["sections"].pop(),
     "section twice": lambda layout: layout["sections"].__setitem__(0, layout["sections"][1]),
     "visible not a truth": _spoil(("sections", 0, "visible"), "yes"),
+    "limits upside down": _spoil(("limits",), {"high": 1200, "very_high": 800}),
+    "limit not a number": _spoil(("limits", "high"), "800"),
+    "limit a truth": _spoil(("limits", "high"), True),
+    "limit missing": lambda layout: layout["limits"].pop("high"),
     "unknown slot": _spoil(("slots", "lock"), {"id": None, "entity_id": "lock.front"}),
     "wrong kind": _spoil((*CONTROL, "ref"), {"id": None, "entity_id": "lock.front"}),
     "wrong slot kind": _spoil(("slots", "rate"), {"id": None, "entity_id": "light.a"}),
@@ -302,6 +306,7 @@ async def test_older_file_is_upgraded(hass, house, hass_storage):
     old = house.chosen()
     old["rooms"][0]["name"] = "Kept"
     del old["theme"]
+    del old["limits"]
     old["sections"] = [{"key": "cars", "visible": False}, {"key": "gone", "visible": True}]
     old["slots"] = {"retired": {"id": None, "entity_id": "sensor.x"}}
     hass_storage[KEY] = {"version": 1, "minor_version": 0, "key": KEY, "data": {"layout": old}}
@@ -311,6 +316,16 @@ async def test_older_file_is_upgraded(hass, house, hass_storage):
     assert layout["sections"][0] == {"key": "cars", "visible": False}
     assert {section["key"] for section in layout["sections"]} == set(SECTIONS)
     assert set(layout["slots"]) == set(SLOTS) and layout["theme"] == "home_assistant"
+    assert layout["limits"] == {"high": 800, "very_high": 1200}
+
+
+async def test_limits_are_saved_and_reach_the_page(house):
+    await house.start()
+    layout = draft(house)
+    layout["limits"] = {"high": 1000, "very_high": 3000}
+    await house.panel.async_save(house.panel.revision, layout)
+    assert house.panel.view(True)["layout"]["limits"] == {"high": 1000, "very_high": 3000}
+    assert blank_layout()["limits"] == {"high": 800, "very_high": 1200}
 
 
 @pytest.mark.parametrize("data", [{"layout": {"rooms": 5}}, {"layout": None}, [], "x"])

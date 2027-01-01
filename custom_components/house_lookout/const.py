@@ -31,6 +31,9 @@ SLOTS: dict[str, tuple[str, ...]] = {
     "water_camera": ("camera", "image"),
 }
 
+# Above these, in watts, the electricity being used is shown in yellow and then in red.
+LIMITS = {"high": 800, "very_high": 1200}
+
 # How each kind of control can be shown. The first is the default.
 CONTROL_STYLES: dict[str, tuple[str, ...]] = {
     "light": ("toggle", "slider"),

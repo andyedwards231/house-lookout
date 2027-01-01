@@ -244,3 +244,9 @@ Short, everyday British English, in sentences a tired person understands. No jar
 - One failing device call never stops the others: catch, log once, report a problem.
 - Never log or send out the code, a location, or a picture.
 - Tests use invented homes only. Never real names, places or entity IDs.
+
+## Colours on the Home page
+
+- **Heating** is coloured, and says "Heating now", only while heat is asked for. The thermostat's `hvac_action` decides. If it has none, a `current_heating_demand_percent` above 0 on the heating status or heating forecast sensor does. A high target alone never counts.
+- **Using now** turns yellow, then red, above the two limits chosen on the Edit page (`limits` in the layout, in watts). It changes after 30 seconds, so a short burst is ignored.
+- **The heating forecast** is shaded wherever a point of its `forecast` has a `heating_demand_percent` above 0. A forecast without that has no shading.

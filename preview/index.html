@@ -4,7 +4,7 @@
 <body><div id="label">Preview, pretend data</div>
 <script type="module">
 // To open it: python3 -m http.server 8765 --bind 127.0.0.1, run in this folder, then http://127.0.0.1:8765/preview/
-// Options: ?tab=rooms&room=workshop&night&drive&stale&missing&guest&family=1..10|together|far&edit=rooms&menu&lost&nowater&blank
+// Options: ?tab=rooms&room=workshop&night&drive&stale&missing&guest&family=1..10|together|far&edit=rooms&menu&lost&nowater&blank&warm&usage=1500
 // Other countries: ?lang=de&country=DE&currency=EUR&units=mi
 import { FAMILY, FakeHome } from "./fake.js";
 const q = new URLSearchParams(location.search);
@@ -23,6 +23,11 @@ const home = new FakeHome({ now, family, dark: q.has("night"), admin: !q.has("gu
   locale: q.has("lang") ? { language: q.get("lang") } : {}, config: { country: q.get("country") ?? "GB", currency: q.get("currency") ?? "GBP", unit_system: { length: q.get("units") ?? "km" } } });
 if (q.has("lost")) home.connected = false;
 if (q.has("offline")) for (const id of ["sensor.living_temperature", "sensor.rate", "sensor.demand", "climate.hall", "sensor.meter", "sensor.hatchback_battery", "camera.meter", "sensor.gas_cost", "weather.home", "sensor.forecast", "event.today", "event.tomorrow", "light.corner"]) home.states[id] = { ...home.states[id], state: "unavailable" };
+if (q.has("usage")) home.states["sensor.demand"].state = q.get("usage");
+if (q.has("warm")) {
+  home.states["sensor.heating_status"].attributes.current_heating_demand_percent = 35;
+  home.states["sensor.forecast"].attributes.forecast.slice(0, 24).forEach((row) => { row.heating_demand_percent = 35; });
+}
 home.build();
 const page = document.createElement("house-lookout-page");
 await import("../custom_components/house_lookout/frontend/panel.js");

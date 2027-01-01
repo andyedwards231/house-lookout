@@ -280,18 +280,45 @@ export function costView(state) {
   return { value, brief: value === null ? asGiven(state) ?? DASH : money(value), full: value === null ? asGiven(state) ?? DASH : cash(value) };
 }
 
-export function statusItems(hass, slots, prices, now) {
+/** Whether heat is really being asked for. A high target alone doesn’t count. */
+export function heatingNow(climate, ...others) {
+  if (offline(climate) || climate.state === "off") return false;
+  const action = text(climate.attributes.hvac_action);
+  if (action) return ["heating", "preheating"].includes(action);
+  const asked = others.map((state) => (offline(state) ? null : num(state.attributes.current_heating_demand_percent))).find((value) => value !== null);
+  return asked !== undefined && asked > 0;
+}
+
+/** How much electricity is being used, against the limits chosen on the Edit page. Null when it isn’t known. */
+export function usageLevel(state, limits) {
+  const value = reading(state);
+  if (value === null || !limits) return null;
+  const power = state.attributes.unit_of_measurement === "kW" ? value * 1000 : value;
+  return power > limits.very_high ? "red" : power > limits.high ? "hot" : "";
+}
+
+export const USAGE_WAIT = 30_000;
+
+/** Change colour only once the use has been elsewhere for a while, so a short burst doesn’t make it flicker. */
+export function steady(old, level, now) {
+  if (!old || old.level === null || level === null || old.level === level) return { level, since: null };
+  const since = old.since ?? now;
+  return now - since >= USAGE_WAIT ? { level, since: null } : { level: old.level, since };
+}
+
+export function statusItems(hass, slots, prices, now, usage = "") {
   const at = (key) => stateOf(hass, slots[key]);
   const items = [];
-  const add = (key, label, value, hot = false) => { if (slots[key]) items.push({ key, label, value, hot }); };
+  const add = (key, label, value, tone = "") => { if (slots[key]) items.push({ key, label, value, tone }); };
   add("mode", "Mode", offline(at("mode")) ? "Offline" : at("mode").state);
   const rate = rateText(at("rate"), prices, now);
-  if (slots.rate || prices.length) items.push({ key: "rate", label: "Electricity rate", value: rate ?? "Offline", hot: false });
+  if (slots.rate || prices.length) items.push({ key: "rate", label: "Electricity rate", value: rate ?? "Offline", tone: "" });
   const demand = reading(at("demand"));
-  add("demand", "Using now", demand === null ? "Offline" : watts(demand, at("demand").attributes.unit_of_measurement));
-  add("climate", "Heating", heatingText(at("heating_status"), at("climate")));
-  add("parcel", "Parcel box", offline(at("parcel")) ? "Offline" : sentence(at("parcel").state), at("parcel_alert")?.state === "on" && !offline(at("parcel")));
-  add("bin", "Next bin", binText(at("bin"), at("bin_when")), at("bin_alert")?.state === "on" && !offline(at("bin")));
+  add("demand", "Using now", demand === null ? "Offline" : watts(demand, at("demand").attributes.unit_of_measurement), demand === null ? "" : usage ?? "");
+  const warm = heatingNow(at("climate"), at("heating_status"), at("forecast"));
+  add("climate", warm ? "Heating now" : "Heating", heatingText(at("heating_status"), at("climate")), warm ? "warm" : "");
+  add("parcel", "Parcel box", offline(at("parcel")) ? "Offline" : sentence(at("parcel").state), at("parcel_alert")?.state === "on" && !offline(at("parcel")) ? "hot" : "");
+  add("bin", "Next bin", binText(at("bin"), at("bin_when")), at("bin_alert")?.state === "on" && !offline(at("bin")) ? "hot" : "");
   return items;
 }
 
@@ -601,9 +628,31 @@ export function priceBars(slots, now) {
 
 /* ---------- Heating forecast ---------- */
 
+/** When heat is expected: each run of points that ask for it. Null when the forecast doesn’t say. */
+function heatSpans(points) {
+  if (points.every((point) => point.heat === null)) return null;
+  const spans = [];
+  let open = null;
+  for (const { time, heat } of points) {
+    if (heat > 0) { if (!open) spans.push(open = { start: time, end: time }); } else if (open) { open.end = time; open = null; }
+  }
+  if (open) open.end = points.at(-1).time;
+  return spans.filter((span) => span.end > span.start);
+}
+
+/** The next change in the heating, in words. */
+export function heatWords(data, now, zone) {
+  if (!data?.heat) return "";
+  const about = (time) => clock(Math.round(time / (5 * MINUTE)) * 5 * MINUTE, zone);
+  const next = data.heat.find((span) => span.end > now);
+  if (!next) return "No heating expected";
+  if (next.start > now) return `Heating from ${about(next.start)}`;
+  return next.end >= data.end ? "Heating now" : `Heating until ${about(next.end)}`;
+}
+
 export function forecast(state, now, zone) {
   const list = offline(state) || !Array.isArray(state.attributes.forecast) ? [] : state.attributes.forecast;
-  const points = list.map((row) => ({ time: timeOf(row?.datetime), inside: num(row?.temperature), outside: num(row?.outdoor_temperature), target: num(row?.target_temperature) }))
+  const points = list.map((row) => ({ time: timeOf(row?.datetime), inside: num(row?.temperature), outside: num(row?.outdoor_temperature), target: num(row?.target_temperature), heat: num(row?.heating_demand_percent) }))
     .filter((point) => point.time !== null && point.inside !== null && point.time >= now - 15 * MINUTE && point.time <= now + DAY)
     .sort((a, b) => a.time - b.time);
   if (points.length < 2) return null;
@@ -612,7 +661,7 @@ export function forecast(state, now, zone) {
   const kept = points.filter((_, i) => i % every === 0 || i === points.length - 1);
   const values = kept.flatMap(({ inside, outside, target }) => [inside, outside, target]).filter((value) => value !== null);
   return {
-    points: kept, start: kept[0].time, end: kept.at(-1).time, overnight: night.length ? Math.min(...night.map((point) => point.inside)) : null,
+    points: kept, heat: heatSpans(points), start: kept[0].time, end: kept.at(-1).time, overnight: night.length ? Math.min(...night.map((point) => point.inside)) : null,
     low: Math.min(...values) - 1, high: Math.max(...values) + 1.5,
   };
 }
