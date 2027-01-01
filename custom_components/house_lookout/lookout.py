@@ -740,6 +740,8 @@ class Lookout:
             "admin": user.is_admin,
             "tablet": self.is_tablet(user),
             "needs_code": self.needs_code(user),
+            "hide_sidebar": self.settings["hide_sidebar"]
+            and (self.is_tablet(user) or not user.is_admin),
         }
 
     @callback

@@ -127,6 +127,7 @@ export class Guard {
     const { view } = this;
     const old = view.data;
     view.data = data;
+    this.page._aside?.();
     this._at = performance.now();
     if (!Number.isFinite(data.now)) data.now = Date.now() / 1000;
     view.live = data.ready !== false;

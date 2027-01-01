@@ -238,6 +238,7 @@ _SHAPE = {
         20,
         _unique("id"),
     ),
+    _opt("hide_sidebar", False): _bool,
     _opt("car_reminder", True): _bool,
     _opt("history_days", 14): _whole(1, 60),
     _opt("wording", dict): {_KEY: _text(300)},

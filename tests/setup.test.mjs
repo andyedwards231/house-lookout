@@ -181,6 +181,7 @@ test("a full home, built a tap at a time", async () => {
   const [tablet] = page.setup.draft.tablets;
   await page.choose(`tablets/${tablet.id}/screen`, "switch.tablet_screen");
   await page.choose(`tablets/${tablet.id}/battery`, "sensor.tablet_battery");
+  await page.set("hide_sidebar", true);
   await page.set("car_reminder", false);
 
   await page.press("next");
@@ -212,7 +213,7 @@ test("a full home, built a tap at a time", async () => {
     night_on: { how: "time", from: "23:00", to: "06:30", follow: null, follow_state: "on" }, away_on: "auto", upstairs: [ref("binary_sensor.landing_motion")],
     entry_seconds: 60, preset: "own", first: 30, second: 60, signs: 2, movers: true, practice: { on: true, days: 13, until: null }, ai: { on: true, ref: ref("ai_task.pictures") },
     tablets: [{ id: tablet.id, name: "Hall tablet", user_id: "user2", screen: ref("switch.tablet_screen"), battery: ref("sensor.tablet_battery") }],
-    car_reminder: false, history_days: 15, wording: { lingering: "Someone is by the house." }, scripts: { break_in: ref("script.close_curtains") }, finished: false,
+    hide_sidebar: true, car_reminder: false, history_days: 15, wording: { lingering: "Someone is by the house." }, scripts: { break_in: ref("script.close_curtains") }, finished: false,
   });
   assert.ok(new Set([drive, car, door, hall].map((each) => each.id)).size === 4 && drive.id);
   await page.press("start");
@@ -475,6 +476,17 @@ test("tests save first, are sent once each, and say what happened", async () => 
   await page.press("test", { what: "all" });
   assert.match(page.html, /What the test found/);
   assert.match(page.html, /It didn’t answer/);
+});
+
+test("hiding Home Assistant's sidebar is a choice, and says how to get it back", async () => {
+  const page = await open({ settings: full() }, "modes");
+  await page.press("more");
+  assert.equal(page.setup.draft.hide_sidebar, false);
+  assert.ok(!page.html.includes("still opens it"));
+  await page.set("hide_sidebar", true);
+  assert.ok(page.html.includes("Hidden while Lookout is open. The menu button at the top still opens it."));
+  await page.press("save");
+  assert.equal(page.sent("save").at(-1).settings.hide_sidebar, true);
 });
 
 test("a tablet signed in as an administrator is warned about", async () => {

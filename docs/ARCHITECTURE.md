@@ -22,7 +22,7 @@ Everything is chosen by the user. No device, name, room or place is built in. No
 | `messages.py` | WebSocket commands in part 5, and the picture view |
 | `pages.py`, `layout.py`, `house.py`, `panel.py` | House pages, the one-time copy from Wall Panel, the sidebar page |
 | `alarm_control_panel.py`, `sensor.py`, `binary_sensor.py`, `event.py`, `button.py` | Entities |
-| `frontend/` | `panel.js` (shell), `views.js`, `logic.js`, `edit.js` (house); `lookout.js`, `alarm.js`, `guard.js` (live data, code, cameras, tablet moves), `setup.js`, `setup-choices.js` (security) |
+| `frontend/` | `panel.js` (shell), `views.js`, `logic.js`, `edit.js` (house); `lookout.js`, `alarm.js`, `guard.js` (live data, code, cameras, tablet moves), `setup.js`, `setup-choices.js` (security); `sidebar.js` (hides Home Assistant's sidebar) |
 
 ## 2. The rules
 
@@ -167,6 +167,7 @@ Stored in `house_lookout.security`. A link to an entity is a `Ref`, exactly as i
   "practice": {"on": true, "days": 14, "until": null},  // until is set when setup is finished
   "ai": {"on": false, "ref": null},    // ai_task entity
   "tablets": [{"id": "t1", "name": "Hall tablet", "user_id": "…", "screen": Ref or null, "battery": Ref or null}],
+  "hide_sidebar": false, // Home Assistant's own sidebar, for tablets and everyone who isn't an administrator
   "car_reminder": true, "history_days": 14,
   "wording": {},        // key: sentence, for speech the user changed
   "scripts": {},        // step: Ref of a script
@@ -190,6 +191,7 @@ The code is **not** in here. `code.py` keeps salt and scrypt hash in its own pri
   "headline": "All quiet", "detail": "Nobody has stayed outside tonight.",
   "admin": true, "tablet": false,      // tablet: this account belongs to a wall tablet
   "needs_code": false,                 // whether this account needs the code to turn off or stop
+  "hide_sidebar": false,               // whether to hide Home Assistant's sidebar for this account, see `sidebar.js`
   "code_set": true,
   "practice_until": null,
   "countdown": null,                   // or {"kind": "entry"|"warning", "ends": 1767000045, "seconds": 45}

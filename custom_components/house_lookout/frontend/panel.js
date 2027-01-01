@@ -5,6 +5,7 @@ import { controlKey, everyone, notices, pageView, shownTabs, top } from "./views
 import { alarmStage, alarmView, announce, asideView } from "./alarm.js";
 import { Guard, Link } from "./guard.js";
 import { alarmCamera, bigPicture, camerasOf, lookoutPage } from "./lookout.js";
+import { Sidebar } from "./sidebar.js";
 import { SETUP_STYLE, setupActions, setupView } from "./setup.js";
 import { choose, copy, dropProblem, editView, follow, linkArea, move, newControl, newId, problemPath, remove, unnamed } from "./edit.js";
 
@@ -82,6 +83,7 @@ export class HouseLookoutPage extends Base {
     this._watch = new Set();
     this._house = new Link(`${DOMAIN}/subscribe`, { receive: (data) => this._receive(data), back: () => { this._ui.badPictures.clear(); this._tick(); } });
     this._guard = new Guard(this, { cards: cardHelpers, within });
+    this._sidebar = new Sidebar(this);
   }
 
   /* ----- What Home Assistant gives the page ----- */
@@ -90,7 +92,7 @@ export class HouseLookoutPage extends Base {
     const old = this._hass;
     this._hass = hass;
     if (!hass) return;
-    this._menu();
+    this._aside();
     if (this._map) this._map.hass = hass;
     this._guard.hass = hass;
     if (hass.connected !== old?.connected) this._guard.connected(hass.connected !== false);
@@ -105,8 +107,14 @@ export class HouseLookoutPage extends Base {
   set panel(value) { this._panel = value; }
 
   _menu() {
-    const show = Boolean(this._narrow || this._hass?.dockedSidebar === "always_hidden");
+    const show = Boolean(this._narrow || this._hass?.dockedSidebar === "always_hidden" || this._sidebar.hidden);
     if (show !== this._ui.menu) this._set({ menu: show });
+  }
+
+  /** Hide or show Home Assistant's sidebar, and offer the menu button while it's hidden. */
+  _aside() {
+    this._sidebar.update(this._hass, this._guard.view.data);
+    this._menu();
   }
 
   /** Whether anything on the page changed. Home Assistant calls many times a second. */
@@ -126,11 +134,12 @@ export class HouseLookoutPage extends Base {
     document.addEventListener("visibilitychange", this._seen);
     this._resized = () => this._measure();
     window.addEventListener("resize", this._resized);
-    this._went = () => this._address();
+    this._went = () => { this._sidebar.shut(this._hass); this._address(); };
     window.addEventListener("location-changed", this._went);
     this._address();
     this._slow = setTimeout(() => this._set({ waiting: "Starting up…" }), 1500);
     this._measure();
+    this._aside();
     this._connect();
     this._tick();
   }
@@ -147,6 +156,7 @@ export class HouseLookoutPage extends Base {
     this._closeMap();
     this._house.close();
     this._guard.close();
+    this._sidebar.close();
   }
 
   /** A notification opens the page with ?tab=lookout. */

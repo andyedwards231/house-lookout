@@ -263,7 +263,8 @@ function modesStep(context) {
     ${field("upstairs", "What shows it’s you at night?", "Movement here first means someone got out of bed, so it isn’t treated as a break-in.", entities(context, "upstairs", "upstairs", "Add a sensor"))}
     ${codeField(setup)}
     ${field("entry_seconds", "Time to enter your code", "After you open a door that is a way in.", stepper("entry_seconds", "Time to enter your code", draft.entry_seconds, duration(draft.entry_seconds)))}</div>
-    ${more(setup, hasCar ? "Wall tablets and a car reminder" : "Wall tablets", `${tabletsField(context)}${hasCar ? field("car_reminder", "Car reminder", "", choice(setup, "car_reminder", "Car reminder", [[true, "On"], [false, "Off"]], draft.car_reminder, draft.car_reminder ? "Tells you if the car is left unlocked at night." : "")) : ""}`)}`;
+    ${more(setup, hasCar ? "Wall tablets, sidebar and car reminder" : "Wall tablets and sidebar", `${tabletsField(context)}
+      ${field("hide_sidebar", "Home Assistant’s sidebar", "For wall tablets, and anyone who isn’t an administrator.", choice(setup, "hide_sidebar", "Home Assistant’s sidebar", [[false, "Show"], [true, "Hide"]], draft.hide_sidebar, draft.hide_sidebar ? "Hidden while Lookout is open. The menu button at the top still opens it." : ""))}${hasCar ? field("car_reminder", "Car reminder", "", choice(setup, "car_reminder", "Car reminder", [[true, "On"], [false, "Off"]], draft.car_reminder, draft.car_reminder ? "Tells you if the car is left unlocked at night." : "")) : ""}`)}`;
 }
 
 function strictStep(context) {

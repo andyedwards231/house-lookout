@@ -76,6 +76,29 @@ async def test_the_code_and_each_account(home):
     assert home.mode == "off"
 
 
+async def test_whose_sidebar_is_hidden(home):
+    """Nobody's until it's chosen. Then wall tablets', and everyone's who isn't an administrator."""
+    await home.start()
+    names = ("sam", "alex", "tablet")
+
+    def hidden():
+        return [home.lookout.page(home.users[who])["hide_sidebar"] for who in names]
+
+    assert home.users["tablet"].is_admin and hidden() == [False, False, False]
+    client = await home.client("alex")
+    await client.send_json_auto_id({"type": f"{DOMAIN}/security/subscribe"})
+    assert (await client.receive_json())["success"]
+    assert (await client.receive_json())["event"]["hide_sidebar"] is False
+    found = await home.ok("sam", "setup/get")
+    changed = found["settings"] | {"hide_sidebar": True}
+    await home.ok("sam", "setup/save", revision=found["revision"], settings=changed)
+    assert hidden() == [False, True, True]
+    # A page that is already open hears about it, within half a second.
+    await home.wait(1)
+    while not (await client.receive_json())["event"]["hide_sidebar"]:
+        pass
+
+
 async def test_wrong_codes_wait_for_each_account(home):
     await home.start()
     await home.ok("sam", "security/mode", mode="away")

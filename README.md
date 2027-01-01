@@ -106,8 +106,8 @@ They stop after 3 minutes, or sooner if you enter the code, and never start agai
 
 1. Sign in on the tablet with its own account, which should not be an administrator.
 2. Set the Start URL to your Home Assistant address followed by `/house-lookout`.
-3. In that account's profile, turn on **Always hide the sidebar**.
-4. In Lookout's setup, add the tablet and its screen switch, so an alarm can wake the screen.
+3. In Lookout's setup, open **Night and Away > More options**. Add the tablet and its screen switch, so an alarm can wake the screen.
+4. In the same place, set **Home Assistant's sidebar** to **Hide**. While Lookout is open, the sidebar is then hidden on wall tablets and for anyone who isn't an administrator. Lookout's menu button still opens it, so this tidies the page and doesn't stop anyone going elsewhere.
 
 If an automation turns the tablet's screen off, make it wait while **House Lookout** is `pending` or `triggered`.
 
