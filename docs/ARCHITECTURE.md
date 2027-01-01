@@ -250,3 +250,9 @@ Short, everyday British English, in sentences a tired person understands. No jar
 - **Heating** is coloured, and says "Heating now", only while heat is asked for. The thermostat's `hvac_action` decides. If it has none, a `current_heating_demand_percent` above 0 on the heating status or heating forecast sensor does. A high target alone never counts.
 - **Using now** turns yellow, then red, above the two limits chosen on the Edit page (`limits` in the layout, in watts). It changes after 30 seconds, so a short burst is ignored.
 - **The heating forecast** is shaded wherever a point of its `forecast` has a `heating_demand_percent` above 0. A forecast without that has no shading.
+
+## The family clock
+
+- A choice on the Edit page (`household` in the layout: `groups` or `clock`). `familyClock` in `logic.js` works out the places and every hand; the page remembers the last answer, so that hands move from where they were.
+- Home is twice as wide as the others and always at the top. Driving, Out and No location are always there. Up to four more places fit: the named ones, then others as people visit them. A place that doesn't fit counts as Out, and tapping the face still gives its name.
+- A hand turns the short way round. Coming home adds one whole turn. Nothing moves when nobody has, or when the device asks for less motion.

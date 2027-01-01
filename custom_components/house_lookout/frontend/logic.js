@@ -569,6 +569,77 @@ export function personNote(person, now, zone) {
   return person.kind === "place" ? when(person.since, now, zone) : "";
 }
 
+/** Where someone is and since when, in a few words. */
+export function personLine(person, now, zone) {
+  const note = personNote(person, now, zone);
+  const where = {
+    driving: () => (person.speed === null ? "driving" : `driving, ${note}`), place: () => (note ? `${person.place} since ${note}` : person.place), away: () => "out",
+    stale: () => `last seen${person.place ? ` at ${person.place}` : ""}${note ? `, ${note}` : ""}`, missing: () => "no location",
+  }[person.kind]();
+  return `${where}${person.battery === null ? "" : `, phone ${person.battery}%`}`;
+}
+
+/* ---------- The family clock ---------- */
+
+const CLOCK_PLACES = 4; // As many as fit beside Home, Driving, Out and No location.
+const FAR = 32.5; // How far out the faces sit, as a percentage of the clock's width.
+const NEAR = 18.5;
+const round = (value) => Math.round(value * 10) / 10;
+
+/** The places around the clock. They stay put once seen, so the clock doesn’t rearrange itself as people come and go. */
+function clockPlaces(people, places, seen) {
+  const homeName = places.find((place) => place.zone === "zone.home")?.name ?? "Home";
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const count = (name) => people.filter((person) => person.kind === "place" && same(person.place, name)).length;
+  let names = [];
+  for (const name of [...places.map((place) => place.name), ...seen, ...people.filter((person) => person.kind === "place").map((person) => person.place)]) {
+    if (!same(name, homeName) && !names.some((each) => same(each, name))) names.push(name);
+  }
+  if (names.length > CLOCK_PLACES) {
+    const kept = [...names].sort((a, b) => count(b) - count(a)).slice(0, CLOCK_PLACES);
+    names = names.filter((name) => kept.includes(name));
+  }
+  const spots = [{ key: "home", name: homeName, share: 2 }, ...names.map((name) => ({ key: `place:${name.toLowerCase()}`, name, share: 1 })),
+    { key: "driving", name: "Driving", share: 1 }, { key: "out", name: "Out", share: 1 }, { key: "lost", name: "No location", share: 1 }];
+  const keyOf = (person) => {
+    if (person.kind === "driving") return "driving";
+    if (person.kind === "stale" || person.kind === "missing") return "lost";
+    if (person.kind === "place" && same(person.place, homeName)) return "home";
+    const key = person.kind === "place" ? `place:${person.place.toLowerCase()}` : "out";
+    return spots.some((spot) => spot.key === key) ? key : "out";
+  };
+  return { spots, names, keyOf };
+}
+
+/** Everyone’s hand on the clock. Hands turn the short way round, with a whole extra turn for coming home. */
+export function familyClock(old, people, places) {
+  const { spots, names, keyOf } = clockPlaces(people, places, old?.names ?? []);
+  const share = 360 / spots.reduce((sum, spot) => sum + spot.share, 0);
+  const hands = {};
+  let at = -share; // Home is in the middle at the top.
+  for (const spot of spots) {
+    Object.assign(spot, { middle: round(at + (spot.share * share) / 2), width: round(spot.share * share) });
+    at += spot.share * share;
+    const here = people.filter((person) => keyOf(person) === spot.key);
+    spot.count = here.length;
+    const far = here.length <= spot.share + 1 ? here.length : Math.ceil(here.length * 0.6);
+    const rows = [[FAR, here.slice(0, far)], [NEAR, here.slice(far)]].filter(([, row]) => row.length);
+    const room = rows.map(([reach, row]) => 2 * reach * Math.sin((spot.width / row.length / 2) * (Math.PI / 180)) * 0.94);
+    const face = round(Math.min(rows.length > 1 ? 13.2 : 15, ...room));
+    for (const [reach, row] of rows) row.forEach((person, i) => {
+      const want = spot.middle + (i - (row.length - 1) / 2) * (spot.width / row.length);
+      const before = old?.hands[person.id];
+      let angle = want;
+      if (before) {
+        const turn = ((((want - before.angle) % 360) + 540) % 360) - 180;
+        angle = before.angle + turn + (spot.key === "home" && before.spot !== "home" ? 360 : 0);
+      }
+      hands[person.id] = { spot: spot.key, angle: round(angle), reach, face };
+    });
+  }
+  return { spots, names, hands };
+}
+
 /* ---------- Electricity prices ---------- */
 
 /** The next 24 hours of prices in small units, from today's and tomorrow's lists together. */

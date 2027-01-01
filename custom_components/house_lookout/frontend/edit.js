@@ -22,6 +22,7 @@ const POWERS = [300, 500, 800, 1000, 1200, 1500, 2000, 2500, 3000, 4000, 5000, 7
 const READINGS = { temperature: "Temperature", humidity: "Humidity", light_level: "Light level" };
 const STYLES = { toggle: "On and off switch", slider: "Slider", target: "Set with − and +" };
 const THEMES = { home_assistant: "Same as Home Assistant", auto: "Dark after sunset", light: "Light", dark: "Dark" };
+const HOUSEHOLD = { groups: "Groups, by place", clock: "Family clock" };
 const KINDS = { light: "Light", fan: "Fan", switch: "Switch", input_boolean: "Switch", climate: "Heating", number: "Number", input_number: "Number" };
 const READING_DOMAINS = { temperature: ["sensor", "climate"], humidity: ["sensor", "climate"], light_level: ["sensor"], detail: ["sensor", "binary_sensor"] };
 
@@ -192,7 +193,7 @@ function sectionList(draft, ui) {
 }
 
 function peopleEditor(hass, draft) {
-  return `<h2>Household</h2>${draft.people.map((person, index) => {
+  return `<h2>Household</h2><label class="name">Show people as<select data-select="household">${Object.entries(HOUSEHOLD).map(([key, name]) => `<option value="${key}" ${draft.household === key ? "selected" : ""}>${name}</option>`).join("")}</select></label>${draft.household === "clock" ? '<p class="q sm">The clock always has Home, Driving, Out and No location, and room for four more places. The ones named below come first.</p>' : ""}${draft.people.map((person, index) => {
     const path = `people/${person.id}`;
     const name = person.name ?? nameOf(hass, person.ref.entity_id);
     return `<div class="box"><div class="row">${textBox(`${path}/name`, "Name", person.name, nameOf(hass, person.ref.entity_id))}${mover(path, index, draft.people.length, name)}</div>${field(hass, `${path}/ref`, "Person", person.ref, false)}${field(hass, `${path}/tracker`, "Phone, for battery and driving", person.tracker)}${button("remove", path, `Remove ${esc(name)}`)}</div>`;

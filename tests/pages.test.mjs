@@ -24,6 +24,8 @@ test("no entity text becomes markup on any page", async () => {
   spoil(home.layout);
   home.build();
   for (const tab of ["home", "rooms", "energy", "map"]) for (const room of home.layout.rooms) assert.ok(!pageView(context(home, { tab, room: room.id })).includes("<img src=x"), tab);
+  home.layout.household = "clock";
+  for (const person of home.layout.people) assert.ok(!pageView(context(home, { who: person.id })).includes("<img src=x"), "clock");
   for (const section of home.layout.sections) {
     for (const room of [null, ...home.layout.rooms.map((each) => each.id)]) {
       const editor = await editing(home, { section: section.key, room, control: home.layout.rooms.find((each) => each.id === room)?.controls[0]?.id, picker: { path: "slots/rate", query: NASTY } });
@@ -128,4 +130,19 @@ test("the Home page shades when heat is expected", () => {
   for (const row of home.states["sensor.forecast"].attributes.forecast) delete row.heating_demand_percent;
   const html = pageView(context(home));
   assert.ok(!html.includes("warmth") && !html.includes("eating expected"));
+});
+
+test("the family clock is a choice, and says more about whoever is tapped", async () => {
+  const home = new FakeHome({ now: NOW });
+  assert.ok(!pageView(context(home)).includes('class="dial"'));
+  home.layout.household = "clock";
+  const html = pageView(context(home, { who: "robin" }));
+  assert.equal(html.split('data-do="who"').length - 1, FAMILY.length);
+  assert.ok(!/class="hand [^"]*place/.test(html)); // The boxes of the other layout use that name.
+  assert.match(html, /<b>Robin<\/b> Allotment since \d\d:\d\d, phone 80%/);
+  assert.match(pageView(context(home)), /Tap a face to see more/);
+  assert.match(editView(context(home, { editor: await editing(home, { section: "household" }) })), /<option value="clock" selected>Family clock/);
+  for (const id of Object.keys(home.states)) home.states[id] = { ...home.states[id], state: "unavailable", attributes: {} };
+  home.build();
+  assert.ok(!/undefined|NaN|\[object|null/.test(pageView(context(home, { who: "robin" }))));
 });

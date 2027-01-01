@@ -19,6 +19,7 @@ const kind = q.get("family");
 if (/^\d+$/.test(kind ?? "")) family = [...family, ...extra].slice(0, Number(kind));
 if (kind === "together") family = [...family, ...extra].map((each) => each.with(2, "zone.harbour_house"));
 if (kind === "far") family = [...family, ...extra].map((each, i) => each.with(2, ["Corner Shop On The Hill", "The Very Long Name Of A Workplace", "Cinema", "Museum", "School", "Work", "Gym", "Station", "Library", "Swimming Pool"][i]));
+if (q.has("clock")) family = family.map((each) => (q.get("clock") === "home" || each[2] === "zone.harbour_house" ? each.with(2, "home") : each));
 const home = new FakeHome({ now, family, dark: q.has("night"), admin: !q.has("guest"), missing: q.has("missing"), waterDays: q.has("nowater") ? 0 : 7, blank: q.has("blank"),
   locale: q.has("lang") ? { language: q.get("lang") } : {}, config: { country: q.get("country") ?? "GB", currency: q.get("currency") ?? "GBP", unit_system: { length: q.get("units") ?? "km" } } });
 if (q.has("lost")) home.connected = false;
@@ -28,6 +29,9 @@ if (q.has("warm")) {
   home.states["sensor.heating_status"].attributes.current_heating_demand_percent = 35;
   home.states["sensor.forecast"].attributes.forecast.slice(0, 24).forEach((row) => { row.heating_demand_percent = 35; });
 }
+// The clock with half the family at home: ?clock. Everyone at home: ?clock=home. Move someone: move("sam", "zone.allotment"), "home", "not_home" or "driving".
+if (q.has("clock")) home.layout.household = "clock";
+window.move = (key, to) => home.set(`device_tracker.life360_${key}`, home.states[to]?.attributes.friendly_name ?? to, { in_zones: home.states[to] ? [to] : [], driving: to === "driving", speed: to === "driving" ? 60 : 0, last_seen: new Date().toISOString(), at_loc_since: new Date().toISOString() });
 home.build();
 const page = document.createElement("house-lookout-page");
 await import("../custom_components/house_lookout/frontend/panel.js");

@@ -231,6 +231,56 @@ test("one to ten people always fit in four lines of faces", () => {
   }
 });
 
+/* ---------- The family clock ---------- */
+
+const someone = (id, kind, place = null) => ({ id, kind, place });
+const homeAt = (id) => someone(id, "place", "Home");
+const spotsOf = (clock) => Object.fromEntries(Object.entries(clock.hands).map(([id, hand]) => [id, hand.spot]));
+
+test("each hand points inside its own place, and faces never overlap", () => {
+  const where = [["place", "Home"], ["place", "Work"], ["place", "School"], ["driving"], ["away"], ["missing"]];
+  for (let crowd = 1; crowd <= 10; crowd += 1) for (const [kind, place] of where) {
+    const people = Array.from({ length: crowd }, (_, i) => someone(`p${i}`, kind, place));
+    const { spots, hands } = L.familyClock(null, people, [{ zone: "zone.work", name: "Work" }, { zone: "zone.school", name: "School" }]);
+    assert.ok(Math.abs(spots.reduce((sum, spot) => sum + spot.width, 0) - 360) < 1);
+    const points = Object.values(hands).map(({ spot, angle, reach, face }) => {
+      const { middle, width } = spots.find((each) => each.key === spot);
+      assert.ok(Math.abs(angle - middle) < width / 2, `${kind} ${crowd}`);
+      return [reach * Math.sin((angle * Math.PI) / 180), reach * Math.cos((angle * Math.PI) / 180), face];
+    });
+    points.forEach(([x, y, face], i) => points.slice(i + 1).forEach(([a, b]) => assert.ok(Math.hypot(x - a, y - b) >= face * 0.98, `${kind} ${crowd}`)));
+  }
+});
+
+test("hands turn the short way, with an extra turn for coming home, and stay still otherwise", () => {
+  const places = [{ zone: "zone.work", name: "Work" }];
+  const at = (old, ...people) => L.familyClock(old, people, places);
+  const first = at(null, someone("a", "driving"));
+  assert.ok(Math.abs(at(first, someone("a", "driving")).hands.a.angle - first.hands.a.angle) < 0.01);
+  const back = at(first, homeAt("a"));
+  assert.ok(Math.abs(back.hands.a.angle - first.hands.a.angle) >= 180);
+  assert.equal(((back.hands.a.angle % 360) + 360) % 360, 0);
+  assert.equal(at(back, homeAt("a")).hands.a.angle, back.hands.a.angle);
+  const out = at(back, someone("a", "missing"));
+  assert.ok(Math.abs(out.hands.a.angle - back.hands.a.angle) <= 180);
+});
+
+test("places stay where they are on the clock, and a place that doesn’t fit counts as out", () => {
+  const visit = (old, name) => L.familyClock(old, [someone("a", "place", name)], []);
+  const gym = visit(null, "Gym");
+  const later = L.familyClock(gym, [homeAt("a")], []);
+  assert.deepEqual(later.spots.map((spot) => spot.name), ["Home", "Gym", "Driving", "Out", "No location"]);
+  const many = ["One", "Two", "Three", "Four", "Five"].map((name) => someone(name, "place", name));
+  const full = L.familyClock(null, many, []);
+  assert.equal(full.spots.length, 8);
+  assert.deepEqual(spotsOf(full), { One: "place:one", Two: "place:two", Three: "place:three", Four: "place:four", Five: "out" });
+  // A place with someone there takes the room of one that is empty.
+  const named = ["A", "B", "C", "D"].map((name) => ({ zone: `zone.${name}`, name }));
+  assert.equal(spotsOf(L.familyClock(null, [someone("a", "place", "Gym")], named)).a, "place:gym");
+  // Home may have been given another name.
+  assert.equal(spotsOf(L.familyClock(null, [someone("a", "place", "The nest")], [{ zone: "zone.home", name: "The nest" }])).a, "home");
+});
+
 /* ---------- Rooms ---------- */
 
 const control = (entity, extra = {}) => ({ id: "c", name: "Thing", entity, style: "toggle", light: entity.startsWith("light."), details: [], ...extra });

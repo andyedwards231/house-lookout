@@ -1,7 +1,7 @@
 // House Lookout: the pages, as markup. Everything that comes from an entity goes through esc().
 import {
-  DASH, arrange, carView, cash, clock, controlView, costView, decimal, degrees, esc, faceLines, forecast, groupPeople, hasAny, heatWords, hourMarks, lightsOn,
-  currencyNow, emptyTabs, longDate, nextRate, num, offline, packRows, percent, personNote, priceBars, priceNote, priceSlots, priceText, rateText, readPerson, roomView,
+  DASH, arrange, carView, cash, clock, controlView, costView, decimal, degrees, esc, faceLines, familyClock, forecast, groupPeople, hasAny, heatWords, hourMarks, lightsOn,
+  currencyNow, emptyTabs, longDate, nextRate, num, offline, packRows, personLine, percent, personNote, priceBars, priceNote, priceSlots, priceText, rateText, readPerson, roomView,
   short, shownSections, stateOf, statusItems, useHome, volume, waterStatus, waterWeek, watts, weatherLine,
 } from "./logic.js";
 
@@ -57,6 +57,31 @@ export function household(context) {
   const lines = faceLines(rows);
   return `<section class="card household" data-lines="${Math.min(4, Math.max(2, lines))}" data-long="${rows.some(({ groups }) => groups.some((g) => g.people.length === 1 && g.title.length > (groups.length > 2 ? 9 : 20)))}"><div class="row"><h2>Household</h2>${rows.length ? '<span class="q sm">Time they arrived</span>' : ""}</div>
     <div class="places">${rows.map((row) => `<div class="line" data-groups="${row.groups.length}" style="flex:${Math.max(...row.groups.map((g) => Math.ceil(g.people.length / 5)))} 1 0">${row.groups.map((g) => group(g, context)).join("")}</div>`).join("")}</div></section>`;
+}
+
+/** A place’s name, curved along the rim. Names in the lower half are turned to read from left to right. */
+function rimName({ key, name, middle, width, count }, index) {
+  const low = middle > 95 && middle < 265;
+  const radius = low ? 149 : 140;
+  const at = (angle) => `${(160 + radius * Math.sin((angle * Math.PI) / 180)).toFixed(1)} ${(160 - radius * Math.cos((angle * Math.PI) / 180)).toFixed(1)}`;
+  const [from, to] = low ? [middle + width / 2, middle - width / 2] : [middle - width / 2, middle + width / 2];
+  const most = Math.floor(((width * Math.PI) / 180) * (radius / 7.4)) - 1;
+  const letters = Array.from(name);
+  const edge = ((middle + width / 2) * Math.PI) / 180;
+  const line = [133, 160].map((r) => [160 + r * Math.sin(edge), 160 - r * Math.cos(edge)].map((each) => each.toFixed(1)));
+  return `<line x1="${line[0][0]}" y1="${line[0][1]}" x2="${line[1][0]}" y2="${line[1][1]}"/><path id="rim${index}" d="M${at(from)}A${radius} ${radius} 0 0 ${low ? 0 : 1} ${at(to)}"/><text class="${count ? "here" : ""}" data-spot="${esc(key)}"><textPath href="#rim${index}" startOffset="50%">${esc(letters.length > most ? `${letters.slice(0, most - 1).join("").trim()}…` : name)}</textPath></text>`;
+}
+
+function clockCard(context) {
+  const { layout, ui, now, zone } = context;
+  const people = everyone(context);
+  const { spots, hands } = ui.clock ?? familyClock(null, people, layout.places);
+  const who = people.find((person) => person.id === ui.who);
+  return `<section class="card household family"><h2>Household</h2><div class="dial-room"><div class="dial"><svg viewBox="0 0 320 320" aria-hidden="true"><circle class="rim" cx="160" cy="160" r="160"/><circle class="middle" cx="160" cy="160" r="133"/>${spots.map(rimName).join("")}</svg>
+    ${people.map((person) => {
+      const hand = hands[person.id];
+      return `<div class="hand ${["stale", "missing"].includes(person.kind) ? "stale" : ""}" style="--a:${hand.angle}deg;--reach:${hand.reach};--size:${hand.face};z-index:${hand.reach < 25 ? 2 : 1}"><button data-do="who" data-value="${esc(person.id)}" aria-pressed="${person.id === ui.who}" aria-label="${esc(`${person.name}, ${personLine(person, now, zone)}`)}">${avatar(person, ui)}</button></div>`;
+    }).join("")}<i class="pin"></i></div></div><p class="who q sm">${who ? `<b>${esc(who.name)}</b> ${esc(personLine(who, now, zone))}` : "Tap a face to see more"}</p></section>`;
 }
 
 /* ---------- Charts ---------- */
@@ -179,7 +204,7 @@ function home(context) {
   if (!shownSections(layout).length) return nothing(context, layout.sections.some((each) => each.visible) ? "Nothing has been chosen for this page yet." : "Every section of this page is hidden.");
   const slots = pricesFor(context);
   const cards = {
-    household: () => household(context), rooms: () => rooms(context), energy: () => energy(context, slots), water: () => water(context), cars: () => cars(context),
+    household: () => (layout.household === "clock" ? clockCard(context) : household(context)), rooms: () => rooms(context), energy: () => energy(context, slots), water: () => water(context), cars: () => cars(context),
     forecast: () => { const { note, chart } = heating(context, 128); return `<section class="card forecast"><div class="row"><h2>Heating forecast</h2><span class="q sm">${note}</span></div>${chart}</section>`; },
   };
   const { status: place, left, middle, right } = arrange(shownSections(layout));

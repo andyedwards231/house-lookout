@@ -31,6 +31,9 @@ SLOTS: dict[str, tuple[str, ...]] = {
     "water_camera": ("camera", "image"),
 }
 
+# People in groups by place, or as hands on a clock of places. The first is the default.
+HOUSEHOLD = ("groups", "clock")
+
 # Above these, in watts, the electricity being used is shown in yellow and then in red.
 LIMITS = {"high": 800, "very_high": 1200}
 

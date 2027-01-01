@@ -98,7 +98,7 @@ export const makeLayout = (people) => ({
     bin: "sensor.bin", bin_when: "sensor.bin_days", bin_alert: "binary_sensor.bin_soon", forecast: "sensor.forecast", rates_today: "event.today", rates_tomorrow: "event.tomorrow", cost_electricity: "sensor.electricity_cost", cost_gas: "sensor.gas_cost",
     water_meter: "sensor.meter", water_flow: "sensor.flow", water_problem: "binary_sensor.meter_problem", water_time: "sensor.meter_time", water_camera: "camera.meter",
   }).map(([key, id]) => [key, ref(id)])),
-  limits: { high: 800, very_high: 1200 },
+  household: "groups", limits: { high: 800, very_high: 1200 },
   places: [{ id: "harbour", ref: ref("zone.harbour_house"), name: "Harbour" }, { id: "mill", ref: ref("zone.mill_cottage"), name: "The mill" }],
   people, cars: [{ id: "estate", name: "Estate", battery: ref("sensor.estate_battery"), range: ref("sensor.estate_range") }, { id: "hatchback", name: "Hatchback", battery: ref("sensor.hatchback_battery"), range: ref("sensor.hatchback_range") }],
   rooms: [
@@ -160,9 +160,9 @@ export class FakeHome {
   }
   view() {
     const now = (link) => (link && this.states[link.entity_id] ? link.entity_id : null);
-    const { theme, sections, slots, limits, places, people, cars, rooms } = this.layout;
+    const { theme, sections, slots, limits, household, places, people, cars, rooms } = this.layout;
     return { revision: this.revision, version: "preview", problems: this.problems().length, layout: {
-      theme, sections, slots: Object.fromEntries(Object.entries(slots).map(([key, link]) => [key, now(link)])), limits, places: places.map((place) => ({ zone: now(place.ref), name: place.name })),
+      theme, sections, slots: Object.fromEntries(Object.entries(slots).map(([key, link]) => [key, now(link)])), limits, household, places: places.map((place) => ({ zone: now(place.ref), name: place.name })),
       people: people.map((person) => ({ id: person.id, name: person.name, entity: now(person.ref), tracker: now(person.tracker) })).filter((person) => person.entity),
       cars: cars.map((car) => ({ ...car, battery: now(car.battery), range: now(car.range) })).filter((car) => car.battery || car.range),
       rooms: rooms.map((each) => ({ id: each.id, name: each.name, temperature: now(each.temperature), humidity: now(each.humidity), light_level: now(each.light_level),

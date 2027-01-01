@@ -70,6 +70,7 @@ def full_layout(house):
         )
     return {
         "theme": "dark",
+        "household": "clock",
         "sections": [
             {"key": key, "visible": index % 2 == 0} for index, key in enumerate(reversed(SECTIONS))
         ],

@@ -1,5 +1,5 @@
 // House Lookout: the page itself. It listens to Home Assistant, redraws when something shown changes, and handles taps.
-import { MINUTE, command, controlView, esc, historyPoints, isDark, lightsOn, domainOf, safePicture, snap, stateOf, steady, usageLevel, USAGE_WAIT, useHome, watched, weekStart } from "./logic.js";
+import { MINUTE, command, controlView, esc, familyClock, historyPoints, isDark, lightsOn, domainOf, safePicture, snap, stateOf, steady, usageLevel, USAGE_WAIT, useHome, watched, weekStart } from "./logic.js";
 import { FONT, STYLE } from "./style.js";
 import { controlKey, everyone, notices, pageView, shownTabs, top } from "./views.js";
 import { alarmStage, alarmView, announce, asideView } from "./alarm.js";
@@ -77,7 +77,7 @@ export class HouseLookoutPage extends Base {
     super();
     this._ui = {
       tab: "home", room: null, menu: false, connected: true, waiting: "", message: null, problems: 0, badPictures: new Map(),
-      pending: {}, lightsBusy: false, water: null, usage: null, camera: null, map: "loading", editor: null, setup: null,
+      pending: {}, lightsBusy: false, water: null, usage: null, clock: null, who: null, camera: null, map: "loading", editor: null, setup: null,
     };
     this._layout = null;
     this._watch = new Set();
@@ -149,7 +149,7 @@ export class HouseLookoutPage extends Base {
     document.removeEventListener("visibilitychange", this._seen);
     window.removeEventListener("resize", this._resized);
     window.removeEventListener("location-changed", this._went);
-    for (const timer of [this._slow, this._minute, this._messageTimer, this._usageTimer]) clearTimeout(timer);
+    for (const timer of [this._slow, this._minute, this._messageTimer, this._usageTimer, this._whoTimer]) clearTimeout(timer);
     cancelAnimationFrame(this._frame);
     this._frame = null;
     for (const key of Object.keys(this._ui.pending)) this._settle(key);
@@ -333,6 +333,7 @@ export class HouseLookoutPage extends Base {
     this._ui.connected = this._hass.connected !== false;
     useHome(this._hass, this._layout); // The alarm screens need the clock setting too, even with no house pages.
     this._usage();
+    this._ui.clock = this._layout?.household === "clock" ? familyClock(this._ui.clock, everyone({ hass: this._hass, layout: this._layout, now: Date.now() }), this._layout.places) : null;
     const context = this._context();
     const { ui, guard } = context;
     const editing = ui.editor && context.admin;
@@ -421,6 +422,12 @@ export class HouseLookoutPage extends Base {
   _do_sidebar() { this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true })); }
   _do_dismiss() { this._set({ message: null }); }
   _do_room({ value }) { this._do_tab({ value: "rooms", room: value }); }
+
+  _do_who({ value }) {
+    clearTimeout(this._whoTimer);
+    this._whoTimer = setTimeout(() => this._set({ who: null }), 20_000);
+    this._set({ who: this._ui.who === value ? null : value });
+  }
 
   _do_tab({ value, room }) {
     if (this._ui.tab === "map" && value !== "map") this._closeMap();

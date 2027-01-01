@@ -19,6 +19,7 @@ from homeassistant.helpers import entity_registry as er
 from .const import (
     AUTO_DOMAINS,
     CONTROL_STYLES,
+    HOUSEHOLD,
     LIMITS,
     SECTIONS,
     SLOTS,
@@ -174,6 +175,7 @@ SCHEMA = vol.Schema(
             vol.Optional(key, default=None): vol.Any(None, _ref(domains))
             for key, domains in SLOTS.items()
         },
+        vol.Optional("household", default=HOUSEHOLD[0]): vol.In(HOUSEHOLD),
         vol.Optional("limits", default=lambda: dict(LIMITS)): _limits,
         vol.Required("places"): _many(
             {
@@ -228,7 +230,8 @@ def upgrade_layout(value: Any) -> Any:
     """Fill in anything an older version did not have, and drop what has gone."""
     if not isinstance(value, dict):
         return value
-    layout: Layout = {"theme": THEMES[0], "slots": {}, "limits": dict(LIMITS)}
+    layout: Layout = {"theme": THEMES[0], "household": HOUSEHOLD[0]}
+    layout |= {"slots": {}, "limits": dict(LIMITS)}
     layout |= {"places": [], "people": [], "cars": [], "rooms": []}
     layout |= {key: item for key, item in value.items() if key in (*layout, "sections", "removed")}
     seen = [
@@ -432,6 +435,7 @@ def resolve_layout(hass: HomeAssistant, layout: Layout) -> dict[str, Any]:
         "theme": layout["theme"],
         "sections": layout["sections"],
         "slots": {key: now(ref) for key, ref in layout["slots"].items()},
+        "household": layout["household"],
         "limits": layout["limits"],
         "places": [
             {"zone": zone, "name": place["name"]}

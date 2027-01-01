@@ -254,6 +254,7 @@ BAD = {
     "section missing": lambda layout: layout["sections"].pop(),
     "section twice": lambda layout: layout["sections"].__setitem__(0, layout["sections"][1]),
     "visible not a truth": _spoil(("sections", 0, "visible"), "yes"),
+    "unknown way to show people": _spoil(("household",), "map"),
     "limits upside down": _spoil(("limits",), {"high": 1200, "very_high": 800}),
     "limit not a number": _spoil(("limits", "high"), "800"),
     "limit a truth": _spoil(("limits", "high"), True),
@@ -307,6 +308,7 @@ async def test_older_file_is_upgraded(hass, house, hass_storage):
     old["rooms"][0]["name"] = "Kept"
     del old["theme"]
     del old["limits"]
+    del old["household"]
     old["sections"] = [{"key": "cars", "visible": False}, {"key": "gone", "visible": True}]
     old["slots"] = {"retired": {"id": None, "entity_id": "sensor.x"}}
     hass_storage[KEY] = {"version": 1, "minor_version": 0, "key": KEY, "data": {"layout": old}}
@@ -317,14 +319,17 @@ async def test_older_file_is_upgraded(hass, house, hass_storage):
     assert {section["key"] for section in layout["sections"]} == set(SECTIONS)
     assert set(layout["slots"]) == set(SLOTS) and layout["theme"] == "home_assistant"
     assert layout["limits"] == {"high": 800, "very_high": 1200}
+    assert layout["household"] == "groups"
 
 
-async def test_limits_are_saved_and_reach_the_page(house):
+async def test_choices_are_saved_and_reach_the_page(house):
     await house.start()
     layout = draft(house)
     layout["limits"] = {"high": 1000, "very_high": 3000}
+    layout["household"] = "clock"
     await house.panel.async_save(house.panel.revision, layout)
     assert house.panel.view(True)["layout"]["limits"] == {"high": 1000, "very_high": 3000}
+    assert house.panel.view(True)["layout"]["household"] == "clock"
     assert blank_layout()["limits"] == {"high": 800, "very_high": 1200}
 
 
