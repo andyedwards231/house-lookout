@@ -137,6 +137,11 @@ export function asideView({ guard }) {
   return `<button type="button" class="recall ${guard.data.level}" data-do="recall"><b>${esc(guard.data.headline)}</b><span>Open</span></button>`;
 }
 
+/** A camera that comes up by itself, such as when the doorbell rings. An alarm always comes before it. */
+export const visiting = ({ guard }) => (guard.live && guard.data?.showing && guard.shut !== guard.data.showing.id ? guard.data.showing : null);
+
+export const visitorView = (show, picture) => `<div class="visitor" role="dialog" aria-label="${esc(show.title)}" tabindex="-1"><div class="says"><h1>${esc(show.title)}</h1><button type="button" data-do="shut" data-value="${esc(show.id)}">Close</button></div>${picture}</div>`;
+
 export const doneOver = (done, now) => !done || now - done.at >= DONE_TIME;
 
 /* ---------- Wall tablets ---------- */

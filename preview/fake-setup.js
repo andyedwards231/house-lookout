@@ -15,14 +15,14 @@ const HOME = [
   ["siren.kitchen_camera", "Kitchen camera siren", "kitchen", null, "off"], ["siren.drive_camera", "Driveway camera siren", "drive", null, "off"], ["switch.old_alarm", "Old alarm box", "hall", null, "off"],
   ["media_player.bedroom", "Bedroom speaker", "bedroom", "speaker", "idle"], ["media_player.tv", "Living room TV", null, "tv", "off"], ["assist_satellite.landing", "Landing voice", "landing", null, "idle"], ["notify.kitchen_speak", "Kitchen display speak", "kitchen", null, "unknown"], ["notify.sams_phone", "Sam’s phone", null, null, "unknown"],
   ["tts.home", "Home voice", null, null, "unknown"], ["person.sam", "Sam", null, null, "home"], ["person.alex", "Alex", null, null, "not_home"], ["device_tracker.sam_app", "Sam’s phone app", null, null, "home"], ["device_tracker.sam_circle", "Sam’s location circle", null, null, "home"], ["device_tracker.alex_app", "Alex’s phone app", null, null, "Work"], ["device_tracker.car", "Car location", null, null, "home"],
-  ["input_boolean.bedtime", "Bedtime", null, null, "off"], ["input_select.house_mode", "House mode", null, null, "Day", { options: ["Day", "Evening", "Night"] }], ["switch.tablet_screen", "Hall tablet screen", "hall", null, "on"], ["switch.tablet_screensaver", "Hall tablet screensaver", "hall", null, "off"], ["sensor.tablet_battery", "Hall tablet battery", "hall", "battery", "81", { unit_of_measurement: "%" }],
+  ["input_boolean.bedtime", "Bedtime", null, null, "off"], ["input_select.house_mode", "House mode", null, null, "Day", { options: ["Day", "Evening", "Night"] }], ["switch.tablet_screen", "Hall tablet screen", "hall", null, "on"], ["switch.tablet_screensaver", "Hall tablet screensaver", "hall", null, "off"], ["sensor.tablet_battery", "Hall tablet battery", "hall", "battery", "81", { unit_of_measurement: "%" }], ["switch.tablet_charger", "Hall tablet charger", "hall", "outlet", "off"], ["binary_sensor.doorbell_visitor", "Front doorbell visitor", "hall", null, "off"],
   ["ai_task.pictures", "Picture helper", null, null, "unknown"], ["script.close_curtains", "Close the curtains", null, null, "off"], ["scene.evening", "Evening", null, null, "2026-12-27T18:00:00"],
 ];
 
 export const blank = () => ({
   areas: [], sirens: [], siren_minutes: 3, night: { phones: [], speakers: [] }, away: { phones: [], speakers: [] }, backup: [], voice: null, people: [],
   night_on: { how: "hand", from: "22:30", to: "06:30", follow: null, follow_state: "on" }, away_on: "ask", upstairs: [], entry_seconds: 45, preset: "balanced", first: 30, second: 120, signs: 2, movers: false,
-  practice: { on: true, days: 14, until: null }, ai: { on: false, ref: null }, tablets: [], tablet_return: 120, tablet_night: { how: "night", from: "22:30", to: "06:30" }, hide_sidebar: false, car_reminder: true, history_days: 14, wording: {}, scripts: {}, finished: false,
+  practice: { on: true, days: 14, until: null }, ai: { on: false, ref: null }, tablets: [], shows: [], tablet_return: 120, tablet_night: { how: "night", from: "22:30", to: "06:30" }, hide_sidebar: false, car_reminder: true, history_days: 14, wording: {}, scripts: {}, finished: false,
 });
 
 export const ref = (id) => ({ id: `reg-${id.replace(".", "-")}`, entity_id: id });
@@ -40,7 +40,7 @@ export const full = () => ({
   night: { phones: ["phone1"], speakers: [{ ref: ref("media_player.bedroom"), volume: 40 }] }, away: { phones: ["phone1", "phone2"], speakers: [] }, voice: ref("tts.home"),
   people: [{ id: "p1", name: "Sam", refs: [ref("device_tracker.sam_app"), ref("device_tracker.sam_circle")] }, { id: "p2", name: "Alex", refs: [ref("device_tracker.alex_app")] }],
   night_on: { how: "time", from: "22:30", to: "06:30", follow: null, follow_state: "on" }, upstairs: [ref("binary_sensor.landing_motion")],
-  tablets: [{ id: "t1", name: "Hall tablet", user_id: "user2", screen: ref("switch.tablet_screen"), battery: ref("sensor.tablet_battery") }],
+  tablets: [{ id: "t1", name: "Hall tablet", user_id: "user2", screen: ref("switch.tablet_screen"), battery: ref("sensor.tablet_battery"), wake: [], screen_off: 0, warn: 20, charger: null, charge_from: 20, charge_to: 85 }],
 });
 
 export class FakeSetup {

@@ -16,7 +16,7 @@ export function num(value) {
 
 export const domainOf = (id) => String(id ?? "").split(".")[0];
 export const offline = (state) => !state || ["unavailable", "unknown"].includes(state.state);
-const reading = (state) => (offline(state) ? null : num(state.state));
+export const reading = (state) => (offline(state) ? null : num(state.state));
 const sentence = (value) => value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
 const plain = (value) => sentence(String(value).replaceAll("_", " "));
 
@@ -107,7 +107,7 @@ function moneyUnit(unit) {
   if (!small && !/^([A-Z]{3}|\p{Sc}|kr\.?)$/u.test(head) && (!head || head !== home.symbol)) return null;
   return { small, times: { MWh: 0.001, Wh: 1000 }[per] ?? 1 };
 }
-function inMain(value, unit) {
+export function inMain(value, unit) {
   const found = moneyUnit(unit);
   return found && value * found.times * (found.small ? 0.01 : 1);
 }
@@ -208,6 +208,16 @@ export function when(time, now, zone) {
   if (time >= startOfDay(now, zone, -6)) return shortDay(weekday);
   return !home.british ? inWords(time, zone, { day: "numeric", month: "short" }) : `${day} ${MONTHS[month - 1].slice(0, 3)}`;
 }
+
+/** "Today", "Yesterday", then a short date. */
+export function dayName(time, now, zone) {
+  if (time >= startOfDay(now, zone)) return "Today";
+  if (time >= startOfDay(now, zone, -1)) return "Yesterday";
+  if (!home.british) return inWords(time, zone, { weekday: "short", day: "numeric", month: "short" });
+  const { weekday, day, month } = zoned(time, zone);
+  return `${WEEKDAYS[weekday]} ${day} ${MONTHS[month - 1].slice(0, 3)}`;
+}
+export const weekdayName = (time, zone) => shortDay(zoned(time, zone).weekday);
 
 /** Labels at midnight, 06:00, noon and 18:00 along a chart. */
 export function hourMarks(start, end, zone) {
@@ -659,8 +669,8 @@ export function familyClock(old, people, places) {
 
 /* ---------- Electricity prices ---------- */
 
-/** The next 24 hours of prices in small units, from today's and tomorrow's lists together. */
-export function priceSlots(states, now) {
+/** Every price in today's and tomorrow's lists together, in small units and in the main one. */
+export function allPrices(states) {
   const found = new Map();
   for (const state of states) {
     if (offline(state) || !Array.isArray(state.attributes.rates)) continue;
@@ -669,30 +679,15 @@ export function priceSlots(states, now) {
     for (const rate of state.attributes.rates) {
       const [start, end, value] = [timeOf(rate?.start), timeOf(rate?.end), num(rate?.value_inc_vat)];
       if (start === null || end === null || value === null || end <= start) continue;
-      if (end > now && start < now + DAY) found.set(start, { start, end, price: Math.round((inMain(value, unit) ?? value) * 1e4) / (1e4 / scale) });
+      const main = inMain(value, unit) ?? value;
+      found.set(start, { start, end, price: Math.round(main * 1e4) / (1e4 / scale), main });
     }
   }
   return [...found.values()].sort((a, b) => a.start - b.start);
 }
 
-export function nextRate(slots, now) {
-  const index = slots.findIndex((slot) => slot.start <= now && slot.end > now);
-  return slots[index + 1] && slots[index + 1].start >= now ? slots[index + 1] : null;
-}
-
-/** When electricity is free or pays, or else when it is cheapest. */
-export function priceNote(slots, now, zone) {
-  const first = slots.findIndex((slot) => slot.price <= 0);
-  if (first >= 0) {
-    let last = first;
-    while (slots[last + 1] && slots[last + 1].price <= 0 && slots[last + 1].start === slots[last].end) last += 1;
-    const until = clock(slots[last].end, zone);
-    return slots[first].start <= now ? `Free or paid until ${until}` : `Free or paid, ${clock(slots[first].start, zone)} to ${until}`;
-  }
-  if (slots.length < 2) return "";
-  const cheapest = slots.reduce((best, slot) => (slot.price < best.price ? slot : best));
-  return cheapest.start <= now ? `Cheapest now, ${priceText(cheapest.price)}` : `Cheapest at ${clock(cheapest.start, zone)}, ${priceText(cheapest.price)}`;
-}
+/** The next 24 hours of prices. */
+export const priceSlots = (states, now) => allPrices(states).filter((slot) => slot.end > now && slot.start < now + DAY);
 
 /** Bars as percentages of the chart, with room below zero only when it is needed. */
 export function priceBars(slots, now) {
@@ -771,9 +766,19 @@ export function waterWeek(points, current, now, zone) {
     const start = startOfDay(begin, zone, i);
     return { label: shortDay((home.firstDay + i) % 7), start, end: startOfDay(begin, zone, i + 1), today: start === today, future: start > now, value: null };
   });
+  if (!meterDays(days, points, current, now)) return { days, today: null, week: null };
+  const past = days.filter((day) => !day.future);
+  return {
+    days, today: past.at(-1).value,
+    week: past.some((day) => day.value === null) ? null : past.reduce((sum, day) => sum + day.value, 0),
+  };
+}
+
+/** What a water meter counted on each of these days. Returns whether there was anything to go by. */
+export function meterDays(days, points, current, now) {
   let all = points ? [...points] : [];
   if (points && current !== null) all.push({ value: current, time: now });
-  if (all.length < 2) return { days, today: null, week: null };
+  if (all.length < 2) return false;
   const [first, last] = [all[0].value, all.at(-1).value];
   const replaced = last < first;
   if (!replaced) {
@@ -792,11 +797,7 @@ export function waterWeek(points, current, now, zone) {
       day.value = inside.slice(1).reduce((sum, value, i) => sum + Math.max(0, value - inside[i]), 0);
     }
   }
-  const past = days.filter((day) => !day.future);
-  return {
-    days, today: past.at(-1).value,
-    week: past.some((day) => day.value === null) ? null : past.reduce((sum, day) => sum + day.value, 0),
-  };
+  return true;
 }
 
 const METER_LATE = 30 * MINUTE;
@@ -877,7 +878,7 @@ export const shownSections = (layout) => layout.sections.filter((section) => sec
 export function emptyTabs(layout) {
   const full = {
     home: shownSections(layout).length > 0, rooms: hasRooms(layout),
-    energy: hasAny(layout, "demand", ...NEEDS.energy, ...NEEDS.water), map: layout.people.length > 0,
+    energy: hasAny(layout, "demand", "use_electricity", "use_gas", "water_meter", ...NEEDS.energy) || Boolean(layout.devices?.length), map: layout.people.length > 0,
   };
   return new Set(Object.keys(full).filter((key) => !full[key]));
 }
@@ -889,6 +890,7 @@ export function watched(hass, layout) {
   add(...Object.values(layout.slots), ...layout.places.map((place) => place.zone));
   for (const person of layout.people) add(person.entity, person.tracker, trackerFor(hass, person), hass.states[person.entity]?.attributes?.source);
   for (const car of layout.cars) add(car.battery, car.range);
+  for (const device of layout.devices ?? []) add(device.power);
   for (const room of layout.rooms) {
     add(room.temperature, room.humidity, room.light_level);
     for (const control of room.controls) add(control.entity, ...control.details.map((detail) => detail.entity));

@@ -22,7 +22,7 @@ Everything is chosen by the user. No device, name, room or place is built in. No
 | `messages.py` | WebSocket commands in part 5, and the picture view |
 | `pages.py`, `layout.py`, `house.py`, `panel.py` | House pages, the one-time copy from Wall Panel, the sidebar page |
 | `alarm_control_panel.py`, `sensor.py`, `binary_sensor.py`, `event.py`, `button.py` | Entities |
-| `frontend/` | `panel.js` (shell), `views.js`, `logic.js`, `edit.js` (house); `lookout.js`, `alarm.js`, `guard.js` (live data, code, cameras, tablet moves), `setup.js`, `setup-choices.js` (security); `sidebar.js` (hides Home Assistant's sidebar) |
+| `frontend/` | `panel.js` (shell), `views.js`, `logic.js`, `energy.js` (each day's bill), `edit.js` (house); `lookout.js`, `alarm.js`, `guard.js` (live data, code, cameras, tablet moves), `setup.js`, `setup-choices.js` (security); `sidebar.js` (hides Home Assistant's sidebar) |
 
 ## 2. The rules
 
@@ -166,7 +166,9 @@ Stored in `house_lookout.security`. A link to an entity is a `Ref`, exactly as i
   "signs": 2, "movers": false,
   "practice": {"on": true, "days": 14, "until": null},  // until is set when setup is finished
   "ai": {"on": false, "ref": null},    // ai_task entity
-  "tablets": [{"id": "t1", "name": "Hall tablet", "user_id": "…", "screen": Ref or null, "battery": Ref or null}],
+  "tablets": [{"id": "t1", "name": "Hall tablet", "user_id": "…", "screen": Ref or null, "battery": Ref or null,
+    "wake": [Ref], "screen_off": 0, "warn": 20, "charger": Ref or null, "charge_from": 20, "charge_to": 85}],
+  "shows": [{"id": "s1", "name": "Someone’s at the door", "when": Ref, "camera": Ref, "seconds": 30}],
   "tablet_return": 120,  // seconds untouched before a tablet goes back to its main page: 0 (never) 15 30 60 120 300 600
   "tablet_night": {"how": "night", "from": "22:30", "to": "06:30"},  // night time. When Lookout is a tablet's main page. Never turns Night on
   "hide_sidebar": false, // Home Assistant's own sidebar, for tablets and everyone who isn't an administrator
@@ -256,6 +258,24 @@ Short, everyday British English, in sentences a tired person understands. No jar
 - **The heating forecast** is shaded wherever a point of its `forecast` has a `heating_demand_percent` above 0. A forecast without that has no shading.
 
 - **A tap on the parcel box** turns the helper in the `parcel_tap` slot on or off. It must be an `input_boolean`. With none chosen, the block can't be tapped.
+
+## The Energy and water page
+
+- `energy.js` has the sums and `views.js` the page. `panel.js` asks the recorder (`recorder/statistics_during_period`, open to every account): 13 past days by the hour, at most once an hour, and today by five minutes, every five minutes. Only while the page is open.
+- **Today's** totals are the sensors' own states. One whose `last_reset` was yesterday hasn't started the new day, so it shows a dash.
+- **A device** has only a power sensor. Its energy is average kW times the time, and its cost uses the `rate` sensor's average for that hour, then the price lists, then the day's average price.
+- **The cheap share** is the money saved against the day's top price, out of the most that could be saved. It shows only when the price lists have two prices. They also decide between the plain band and the price chart.
+- **The standing charge** comes from the electricity cost sensor's `standing_charge` attribute. Past days use today's.
+- A day without rows is null, never zero. So is the day a sensor was first recorded, because it isn't whole.
+- **Water** uses the meter's history for the last week, as the Home page does, and statistics before that.
+- "Using now" is warm above the `limits`, unless the price is the cheap one.
+
+## Wall tablets
+
+- `tablets.py`: chargers, screens, and cameras that come up (`shows`). It works before setup is finished, and can't change an alarm.
+- Pages get `showing` (tablet accounts only: `id`, `camera`, `title`, `until`) and `tablet_touches`. When that is true, the page sends `security/touched` at most every 20 seconds while it's used.
+- A sensor has to go from `off` to `on`. Coming back from `unavailable` isn't a doorbell. An `event` entity counts when its time changes, and only for `ring` if it has that type.
+- **Settings** is one place with three parts. Wall tablets and Lookout share a draft in `setup.js`. House pages have their own in `edit.js`, so leaving either with changes asks first.
 
 ## The tiles
 

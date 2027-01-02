@@ -136,6 +136,7 @@ export class FakeSecurity {
       this.become({ its_me: "off", all_ok: "off", stop: "stopped", sound_again: "break_in", fine: "hold", going_out: "hold", hand_siren: "siren", stop_hand_siren: "quiet", alerts_on: "quiet" }[message.press]);
       return {};
     }
+    if (this.setup && kind.startsWith("setup/")) return this.setup.answer(message);
     if (kind === "setup/test") return { results: [{ name: "Hall siren", ok: true, text: "Sounded for half a second." }, { name: "Sam’s phone", ok: false, text: "No answer." }] };
     return {};
   }

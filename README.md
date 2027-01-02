@@ -99,7 +99,7 @@ They stop after 3 minutes, or sooner if you enter the code, and never start agai
 
 - **Everyone signed in** can see Lookout, turn it on, press **It's fine** and hold for a siren.
 - **Turning it off, or stopping an alarm,** needs the code, except for administrators on their own phone or computer.
-- **A wall tablet's account always needs the code,** because anyone can touch it. Give each tablet its own account and choose it under **Night and Away > More options**.
+- **A wall tablet's account always needs the code,** because anyone can touch it. Give each tablet its own account and choose it under **Settings > Wall tablets**.
 - Five wrong codes in a row mean a wait, which gets longer.
 
 ## On the Home page
@@ -109,16 +109,29 @@ Press the pencil to change what it shows.
 - **Household > Show people as:** a tile each, or a family clock. A tile says where someone is and since when, their speed and distance if they're driving, or the street they're on if they're out. A battery shows at 20% or less. Anyone who can see the screen can read this.
 - **Status row > Tap the parcel box to turn this on or off:** choose a toggle helper, such as one for "parcel in box". Leave it empty and the block does nothing.
 
+## The Energy and water page
+
+It shows what electricity, gas and water have cost today and on each of the last 14 days, where the electricity went, what is using power now, and when the price next changes. Press the pencil, then **Energy** or **Water**, to choose:
+
+- **Cost and use today:** sensors that start again each day, such as the ones from your energy supplier's integration.
+- **What's using electricity:** add each thing with a power sensor and give it a name. The biggest come first, and whatever no sensor covers shows as "Not measured". If two sensors read the same plug, add only one.
+- **Price of a cubic metre of water:** add the sewerage price to it if you pay that. Until you set it, water shows how much was used, not what it cost.
+
+Past days come from Home Assistant's own long-term statistics, so a sensor needs a **state class** to have them. A day without a record shows a dash, not zero. Each device's cost is worked out from its average power each hour and the price at the time, so it's close rather than exact.
+
 ## Set up a tablet
 
 1. Sign in on the tablet with its own account, which should not be an administrator.
 2. Set the Start URL to your Home Assistant address followed by `/house-lookout`.
-3. In Lookout's setup, open **Night and Away > More options**. Add the tablet and its screen switch, so an alarm can wake the screen.
-4. In the same place, set **Home Assistant's sidebar** to **Hide**. While Lookout is open, the sidebar is then hidden on wall tablets and for anyone who isn't an administrator. Lookout's menu button still opens it, so this tidies the page and doesn't stop anyone going elsewhere.
-5. Under **Go back to the first page**, choose how long a tablet can be left on another page, from 15 seconds to 10 minutes, or **Never**. It starts at 2 minutes. Touching the screen starts the time again, and it waits while someone is editing, entering a code or dealing with an alarm.
-6. Under **Show Lookout at night**, choose **While Night is on** or **Between set times**. Lookout is then the page the tablet goes back to. Set times only change the page. They don't turn Night on, so nothing is guarded by them.
+3. Press the pencil at the top of the Home page and choose **Wall tablets**. Everything for tablets is there. Add the tablet and its account.
+4. **Screen:** choose its screen switch. Lookout turns it on for urgent alerts, anything it says aloud, and cameras that come up. You can also add movement sensors that turn it on, and choose how long it stays on once nobody is there. It never turns off during an alarm.
+5. **Battery and charger:** choose the battery sensor and the smart plug it charges from. Charging starts at 20% and stops at 85% unless you change them. If the battery stops answering for 10 minutes, the tablet may be flat, so it's charged for up to 4 hours. You're warned at 20%, or 5% below where charging starts.
+6. **Doorbell and other cameras:** choose what to wait for, such as the doorbell's visitor sensor, and a camera. Every wall tablet shows that camera for 15 seconds to 2 minutes, then goes back. An alarm always comes first.
+7. **Go back to the first page:** how long a tablet can be left on another page. It starts at 2 minutes. Touching the screen starts the time again, and it waits while someone is editing, entering a code or dealing with an alarm.
+8. **Show Lookout at night:** choose **While Night is on** or **Between set times**. Set times only change the page. They don't turn Night on, so nothing is guarded by them.
+9. **Home Assistant's sidebar:** hide it on wall tablets and for anyone who isn't an administrator. Lookout's menu button still opens it, so this tidies the page and doesn't stop anyone going elsewhere.
 
-If an automation turns the tablet's screen off, make it wait while **House Lookout** is `pending` or `triggered`.
+If an automation already turns the tablet's screen or charger on and off, disable it before choosing them here, so the two don't compete.
 
 ## For your own automations
 

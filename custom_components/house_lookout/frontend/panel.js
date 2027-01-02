@@ -1,13 +1,14 @@
 // House Lookout: the page itself. It listens to Home Assistant, redraws when something shown changes, and handles taps.
-import { MINUTE, command, controlView, esc, familyClock, historyPoints, isDark, lightsOn, domainOf, nameOf, safePicture, snap, stateOf, statusItems, steady, tapView, usageLevel, USAGE_WAIT, useHome, watched, weekStart } from "./logic.js";
+import { BACK, UNITS, energyDays, energyIds } from "./energy.js";
+import { HOUR, MINUTE, command, controlView, esc, familyClock, historyPoints, isDark, lightsOn, domainOf, nameOf, safePicture, snap, stateOf, statusItems, steady, tapView, usageLevel, USAGE_WAIT, useHome, watched, startOfDay } from "./logic.js";
 import { FONT, STYLE } from "./style.js";
 import { controlKey, everyone, notices, pageView, shownTabs, top } from "./views.js";
-import { alarmStage, alarmView, announce, asideView } from "./alarm.js";
+import { alarmStage, alarmView, announce, asideView, visiting, visitorView } from "./alarm.js";
 import { Guard, Link } from "./guard.js";
 import { alarmCamera, bigPicture, camerasOf, lookoutPage } from "./lookout.js";
 import { Sidebar } from "./sidebar.js";
-import { SETUP_STYLE, setupActions, setupView } from "./setup.js";
-import { choose, copy, dropProblem, editView, follow, linkArea, move, newControl, newId, problemPath, remove, unnamed } from "./edit.js";
+import { SETUP_STYLE, setupActions, setupView, toSettings } from "./setup.js";
+import { amount, choose, copy, dropProblem, editView, follow, linkArea, move, newControl, newId, problemPath, remove, unnamed } from "./edit.js";
 
 const DOMAIN = "house_lookout";
 const ELEMENT = "house-lookout-page";
@@ -77,7 +78,7 @@ export class HouseLookoutPage extends Base {
     super();
     this._ui = {
       tab: "home", room: null, menu: false, connected: true, waiting: "", message: null, problems: 0, badPictures: new Map(),
-      pending: {}, lightsBusy: false, water: null, usage: null, clock: null, who: null, camera: null, map: "loading", editor: null, setup: null,
+      pending: {}, lightsBusy: false, water: null, days: null, back: 0, usage: null, clock: null, who: null, camera: null, map: "loading", editor: null, setup: null,
     };
     this._layout = null;
     this._watch = new Set();
@@ -260,15 +261,16 @@ export class HouseLookoutPage extends Base {
   }
 
   _fetch() {
-    if (document.hidden || !this._hass || !this._shows("water")) return;
-    this._loadWater();
-    this._loadCamera();
+    if (document.hidden || !this._hass) return;
+    if (this._shows("water")) this._loadWater();
+    if (this._shows("water") && this._ui.tab === "home") this._loadCamera();
+    if (this._shows("energy") && this._ui.tab === "energy") this._loadDays();
   }
 
   async _loadWater() {
     const id = this._layout.slots.water_meter;
     const zone = this._hass.config.time_zone;
-    const start = weekStart(Date.now(), zone);
+    const start = startOfDay(Date.now(), zone, -6); // This calendar week is always inside these seven days.
     if (!id || this._waterBusy || (this._waterWeek === start && Date.now() - (this._waterAt ?? 0) < WATER_EVERY)) return;
     this._waterBusy = true;
     this._waterAt = Date.now();
@@ -284,6 +286,37 @@ export class HouseLookoutPage extends Base {
       this._waterAt = Date.now() - WATER_EVERY + MINUTE;
     } finally {
       this._waterBusy = false;
+      this._draw();
+    }
+  }
+
+  /** The last two weeks, from the recorder's own totals. Past hours don't change, so they are asked for once an hour. */
+  async _loadDays() {
+    const now = Date.now();
+    const zone = this._hass.config.time_zone;
+    const ids = energyIds(this._layout);
+    const start = startOfDay(now, zone);
+    const key = JSON.stringify([start, this._layout.slots, this._layout.devices]);
+    if (!ids.length || this._daysBusy || (this._daysKey === key && now - (this._daysAt ?? 0) < WATER_EVERY)) return;
+    this._daysBusy = true;
+    if (this._daysKey !== key) { this._past = null; this._ui.days = null; }
+    Object.assign(this, { _daysKey: key, _daysAt: now });
+    const ask = (period, from, to) => this._hass.callWS({
+      type: "recorder/statistics_during_period", start_time: new Date(from).toISOString(), ...(to ? { end_time: new Date(to).toISOString() } : {}),
+      statistic_ids: ids, period, units: UNITS, types: ["change", "mean"],
+    });
+    try {
+      const old = this._past && now - this._past.at < HOUR ? this._past : null;
+      const [past, today] = await Promise.all([old ? old.rows : ask("hour", startOfDay(now, zone, -BACK), start), ask("5minute", start)]);
+      if (this._daysKey === key) {
+        this._past = old ?? { at: now, rows: past };
+        this._ui.days = energyDays({ past, today }, this._hass, this._layout, now, zone);
+      }
+    } catch {
+      this._daysAt = now - WATER_EVERY + MINUTE; // Keep what there is, and ask again in a minute.
+      this._ui.days ??= [];
+    } finally {
+      this._daysBusy = false;
       this._draw();
     }
   }
@@ -340,6 +373,9 @@ export class HouseLookoutPage extends Base {
     const stage = guard.data ? alarmStage(guard.data, guard) : null;
     const camera = stage && stage !== "done" && alarmCamera(camerasOf(guard.data, this._hass), guard.data);
     const alarm = safely(() => alarmView(context, camera ? bigPicture(camera, context) : ""), `<div class="alarm break_in" role="dialog" tabindex="-1"><div class="told"><h1>${esc(guard.data?.headline)}</h1><p>This screen couldn’t be shown. Use Lookout on your phone.</p></div></div>`);
+    const visitor = stage ? null : visiting(context);
+    const over = visitor ? safely(() => visitorView(visitor, bigPicture({ id: visitor.camera, name: nameOf(this._hass, visitor.camera) }, context)), "") : alarm;
+    const covered = stage ?? (visitor ? "visitor" : null);
     const page = () => {
       if (editing) return editView(context);
       if (ui.setup && context.admin) return setupView(context);
@@ -355,7 +391,7 @@ export class HouseLookoutPage extends Base {
     const look = `root ${this._shape ?? ""} ${dark ? "night" : ""}`.replace(/\s+/g, " ").trim();
     if (this._root.className !== look) this._root.className = look;
     this.style.background = dark ? "#0C1211" : "#EEF2F1";
-    for (const [target, key, markup] of [[this._body, "_page", html], [this._alarm, "_alert", alarm], [this._notices, "_said", notices(context, stage && stage !== "done") + asideView(context)]]) {
+    for (const [target, key, markup] of [[this._body, "_page", html], [this._alarm, "_alert", over], [this._notices, "_said", notices(context, stage && stage !== "done") + asideView(context)]]) {
       if (this[key] === markup) continue;
       this[key] = markup;
       const template = document.createElement("template");
@@ -364,15 +400,15 @@ export class HouseLookoutPage extends Base {
     }
     const heard = announce(context);
     if (this._spoken.textContent !== heard) this._spoken.textContent = heard;
-    if (stage !== this._stage) {
-      if (stage && !this._stage) this._before = this.shadowRoot.activeElement;
-      this._body.inert = Boolean(stage);
-      if (!stage) this._before?.focus?.();
+    if (covered !== this._stage) {
+      if (covered && !this._stage) this._before = this.shadowRoot.activeElement;
+      this._body.inert = Boolean(covered);
+      if (!covered) this._before?.focus?.();
       else if (!this._alarm.contains(this.shadowRoot.activeElement)) this._alarm.firstElementChild?.focus();
-      this._stage = stage;
+      this._stage = covered;
     }
     this._dial();
-    this._guard.painted(context, Boolean(stage));
+    this._guard.painted(context, visitor ? "visitor" : Boolean(stage));
     if (this._focus) {
       const wanted = this._focus;
       this._focus = null;
@@ -420,15 +456,18 @@ export class HouseLookoutPage extends Base {
 
   _unpick() { if (this._ui.setup) setupActions["setup-unpick"].call(this, {}); else this._do_unpick(); }
 
-  _do_setup(_, event) {
+  _do_setup({ step }) {
     this._closeMap();
-    setupActions.open.call(this, {}, event);
+    setupActions.open.call(this, { step });
     window.scrollTo?.(0, 0);
   }
 
   _do_sidebar() { this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true })); }
   _do_dismiss() { this._set({ message: null }); }
   _do_room({ value }) { this._do_tab({ value: "rooms", room: value }); }
+
+  /** Which day's costs to show: a number of days ago. */
+  _do_back({ value }) { this._set({ back: Math.max(0, Math.min(BACK, Number(value) || 0)) }); this._guard.moved(); }
 
   _do_who({ value }) {
     clearTimeout(this._whoTimer);
@@ -439,7 +478,7 @@ export class HouseLookoutPage extends Base {
   _do_tab({ value, room }) {
     if (this._ui.tab === "map" && value !== "map") this._closeMap();
     const scroll = this._ui.tab !== value;
-    this._set({ tab: value, ...(room ? { room } : {}) });
+    this._set({ tab: value, back: 0, ...(room ? { room } : {}) });
     if (value === "map" && !this._map && this._layout) this._openMap();
     this._guard.moved();
     if (scroll) { this._body.querySelector(".room")?.scrollTo(0, 0); window.scrollTo?.(0, 0); }
@@ -587,6 +626,13 @@ export class HouseLookoutPage extends Base {
     }
     const { editor } = this._ui;
     if (!editor?.draft) return;
+    if (target.dataset.amount) {
+      const value = amount(target.value);
+      if (value !== undefined) editor.draft[target.dataset.amount] = value;
+      this._touch();
+      if (value === undefined) { editor.problem = "Type the price as a number, such as 3.85."; this._draw(); }
+      return;
+    }
     if (area) linkArea(editor.draft, area, target.value, editor.areas, editor.control_styles);
     else if (select || tick) {
       const path = select ?? tick;
@@ -689,7 +735,15 @@ export class HouseLookoutPage extends Base {
 
   _do_cancel() { if (this._ui.editor.changed) { this._ui.editor.leaving = true; this._draw(); } else this._close(); }
   _do_stay() { this._ui.editor.leaving = false; this._draw(); }
-  _do_leave() { this._close(); }
+  _do_leave() { const to = this._ui.editor.leaving; if (typeof to === "string") this._settings(to); else this._close(); }
+  /** From one part of Settings to another. Unsaved changes are asked about first. */
+  _do_settings({ value: to }) {
+    const { editor, setup } = this._ui;
+    if (setup) { toSettings(this, to); return; }
+    if (!editor || to === "house") return;
+    if (editor.changed) { editor.leaving = to; this._draw(); } else this._settings(to);
+  }
+  _settings(to) { this._ui.editor = null; this._do_setup({ step: to }); }
   _do_reload() { this._do_edit(); }
 
   async _do_save() {

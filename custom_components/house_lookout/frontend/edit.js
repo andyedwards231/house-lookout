@@ -1,20 +1,20 @@
 // House Lookout: the Edit page. Changes are made to a draft, and nothing is saved until Save.
-import { domainOf, esc, humanise, nameOf, short } from "./logic.js";
-import { icon } from "./views.js";
+import { currencyNow, domainOf, esc, humanise, nameOf, short } from "./logic.js";
+import { icon, settingsTabs } from "./views.js";
 
 export const SECTIONS = {
   status: ["Status row", "Mode, rate, usage, heating, parcel, bins"], household: ["Household", ""], rooms: ["Rooms", ""],
-  forecast: ["Heating forecast", "Inside, target and outside"], energy: ["Energy", "Cost today, rate, price chart"], water: ["Water", "Use, flow, meter camera"], cars: ["Cars", ""],
+  forecast: ["Heating forecast", "Inside, target and outside"], energy: ["Energy", "Costs, prices and what’s using power"], water: ["Water", "Use, price, flow, meter camera"], cars: ["Cars", ""],
 };
 const SLOTS = {
   weather: "Weather", mode: "House mode", rate: "Electricity rate", demand: "Electricity being used", climate: "Central heating", heating_status: "Heating status",
   parcel: "Parcel box", parcel_alert: "Highlight the parcel box when this is on", parcel_tap: "Tap the parcel box to turn this on or off", bin: "Next bin", bin_when: "Days until the next bin", bin_alert: "Highlight the bin when this is on",
-  forecast: "Heating forecast", rates_today: "Today’s prices", rates_tomorrow: "Tomorrow’s prices", cost_electricity: "Electricity cost today", cost_gas: "Gas cost today",
+  forecast: "Heating forecast", rates_today: "Today’s prices", rates_tomorrow: "Tomorrow’s prices", cost_electricity: "Electricity cost today", cost_gas: "Gas cost today", use_electricity: "Electricity used today", use_gas: "Gas used today",
   water_meter: "Water meter", water_flow: "Water flow", water_problem: "Water meter problem", water_time: "Time of the last meter reading", water_camera: "Water meter camera",
 };
 const USES = {
   status: ["mode", "rate", "demand", "climate", "heating_status", "parcel", "parcel_alert", "parcel_tap", "bin", "bin_when", "bin_alert", "weather"],
-  forecast: ["forecast", "climate"], energy: ["cost_electricity", "cost_gas", "rate", "demand", "rates_today", "rates_tomorrow"],
+  forecast: ["forecast", "climate"], energy: ["cost_electricity", "use_electricity", "cost_gas", "use_gas", "rate", "demand", "rates_today", "rates_tomorrow"],
   water: ["water_meter", "water_flow", "water_problem", "water_time", "water_camera"],
 };
 const LIMITS = { high: "Turn “Using now” yellow above", very_high: "Turn “Using now” red above" };
@@ -71,12 +71,13 @@ export function newControl(entityId, id, styles) {
 /** Put the chosen entity where the picker was opened. */
 export function choose(draft, path, entityId, styles) {
   const ref = { id: null, entity_id: entityId };
-  const adding = path.match(/^(people|places|cars|rooms\/[^/]+\/controls|.*\/details)\/\+$/)?.[1];
+  const adding = path.match(/^(people|places|cars|devices|rooms\/[^/]+\/controls|.*\/details)\/\+$/)?.[1];
   if (adding) {
     const { item: list } = follow(draft, adding);
     if (adding === "people") list.push({ id: newId(), name: null, ref, tracker: null });
     else if (adding === "places") list.push({ id: newId(), ref, name: humanise(entityId) });
     else if (adding === "cars") list.push({ id: newId(), name: "Car", battery: ref, range: null });
+    else if (adding === "devices") list.push({ id: newId(), name: humanise(entityId).replace(/ power$/i, "").slice(0, 60), power: ref });
     else if (adding.endsWith("details")) list.push({ ref, label: "" });
     else list.push(newControl(entityId, null, styles));
     return;
@@ -109,7 +110,7 @@ export const usedEntities = (draft) => new Set(draft.rooms.flatMap((room) => roo
 
 /** Where a missing entity sits in the draft, or null when it has already been dealt with. */
 export function problemPath(draft, problem) {
-  const base = { slot: "slots", person: `people/${problem.id}`, place: `places/${problem.id}`, car: `cars/${problem.id}`, room: `rooms/${problem.id}`, control: `rooms/${problem.room}/controls/${problem.id}` }[problem.kind];
+  const base = { slot: "slots", person: `people/${problem.id}`, place: `places/${problem.id}`, car: `cars/${problem.id}`, device: `devices/${problem.id}`, room: `rooms/${problem.id}`, control: `rooms/${problem.room}/controls/${problem.id}` }[problem.kind];
   const owner = follow(draft, base)?.item;
   if (!owner) return null;
   if (problem.key === "detail") {
@@ -117,7 +118,7 @@ export function problemPath(draft, problem) {
     return index < 0 ? null : { path: `${base}/details/${index}/ref`, whole: `${base}/details/${index}` };
   }
   if (owner[problem.key]?.entity_id !== problem.entity_id) return null;
-  return { path: `${base}/${problem.key}`, whole: problem.key === "ref" ? base : null };
+  return { path: `${base}/${problem.key}`, whole: problem.key === "ref" || problem.kind === "device" ? base : null };
 }
 
 export function dropProblem(draft, problem) {
@@ -130,7 +131,7 @@ export function dropProblem(draft, problem) {
 
 export function problemTitle({ kind, key, about, entity_id: id, reason }) {
   const reading = READINGS[key]?.toLowerCase();
-  const thing = { slot: SLOTS[key], room: `The ${reading} sensor for ${about.room}`, car: `The ${key} sensor for ${about.of}` }[kind]
+  const thing = { slot: SLOTS[key], room: `The ${reading} sensor for ${about.room}`, car: `The ${key} sensor for ${about.of}`, device: `The power sensor for ${about.of}` }[kind]
     ?? (key === "tracker" ? `The phone tracker for ${about.of ?? humanise(id)}` : key === "detail" ? `A reading for ${about.of ?? "a control"} in ${about.room}` : `${about.name ?? humanise(id)}${about.room ? ` in ${about.room}` : ""}`);
   return `${thing} ${reason === "disabled" ? "is turned off in Home Assistant" : "no longer exists"}`;
 }
@@ -140,7 +141,7 @@ export const pickerDomains = (path, editor) => {
   if (path.startsWith("slots/")) return editor.slot_domains[key];
   if (path.startsWith("places/")) return ["zone"];
   if (path.startsWith("people/")) return key === "tracker" ? ["device_tracker"] : ["person", "device_tracker"];
-  if (path.startsWith("cars/")) return ["sensor"];
+  if (path.startsWith("cars/") || path.startsWith("devices/")) return ["sensor"];
   if (path.includes("/details/")) return READING_DOMAINS.detail;
   return READING_DOMAINS[key] ?? Object.keys(editor.control_styles);
 };
@@ -157,7 +158,7 @@ export function findEntities(hass, domains, query, most = 60) {
 
 /** What still needs putting right before the draft can be saved. */
 export function unnamed(draft) {
-  for (const [key, word] of [["rooms", "room"], ["cars", "car"], ["places", "place"]]) if (draft[key].some((item) => !item.name?.trim())) return `Give every ${word} a name first.`;
+  for (const [key, word] of [["rooms", "room"], ["cars", "car"], ["places", "place"], ["devices", "device"]]) if (draft[key].some((item) => !item.name?.trim())) return `Give every ${word} a name first.`;
   if (draft.limits && draft.limits.very_high <= draft.limits.high) return "“Using now” has to turn red at a higher level than it turns yellow.";
   return null;
 }
@@ -243,6 +244,22 @@ function carsEditor(hass, draft) {
   }).join("")}${draft.cars.length < 6 ? button("pick", "cars/+", "Add a car by its battery", "d") : ""}`;
 }
 
+function devicesEditor(hass, draft) {
+  return `<h2>What’s using electricity</h2><p class="q sm">Add each thing with a power sensor. The biggest come first on the Energy and water page, and the rest shows as “Not measured”. Add each plug once.</p>${draft.devices.map((device, index) => {
+    const path = `devices/${device.id}`;
+    return `<div class="box"><div class="row">${textBox(`${path}/name`, "Name", device.name)}${mover(path, index, draft.devices.length, device.name)}</div>${field(hass, `${path}/power`, "Power", device.power, false)}${button("remove", path, `Remove ${esc(device.name)}`)}</div>`;
+  }).join("")}${draft.devices.length < 20 ? button("pick", "devices/+", "Add a device by its power sensor", "d") : '<p class="q sm">Twenty is the most there can be.</p>'}`;
+}
+
+const priceEditor = (price) => `<div class="box"><label class="name">Price of a cubic metre of water${currencyNow() ? `, in ${esc(currencyNow())}` : ""}<input type="text" inputmode="decimal" maxlength="12" data-amount="water_price" value="${price ?? ""}" placeholder="Not set" autocomplete="off"></label><p class="q sm">Add the sewerage price to it if you pay that too. Without a price, water is shown by how much was used.</p></div>`;
+
+/** A typed amount: empty is null, and anything that isn’t a sensible price is undefined. */
+export function amount(typed) {
+  if (!typed.trim()) return null;
+  const value = Number(typed.trim().replace(",", "."));
+  return value > 0 && value <= 1000 ? value : undefined;
+}
+
 function limitsEditor(limits) {
   const choices = [...new Set([...POWERS, ...Object.values(limits)])].sort((a, b) => a - b);
   return `<div class="box">${Object.entries(LIMITS).map(([key, label]) => `<label class="name">${label}<select data-number data-select="limits/${key}">${choices.map((power) => `<option value="${power}" ${power === limits[key] ? "selected" : ""}>${power < 1000 ? `${power} W` : `${short(power / 1000, 2)} kW`}</option>`).join("")}</select></label>`).join("")}<p class="q sm">It changes after 30 seconds, so short bursts are ignored.</p></div>`;
@@ -256,7 +273,7 @@ function details(hass, draft, ui) {
     const room = draft.rooms.find((each) => each.id === roomId);
     return room ? roomEditor(hass, draft, room, ui) : roomList(draft);
   }
-  return `<h2>${SECTIONS[section][0]}</h2><div>${USES[section].map((key) => field(hass, `slots/${key}`, SLOTS[key], draft.slots[key])).join("")}</div>${section === "status" && draft.slots.demand ? limitsEditor(draft.limits) : ""}`;
+  return `<h2>${SECTIONS[section][0]}</h2><div>${USES[section].map((key) => field(hass, `slots/${key}`, SLOTS[key], draft.slots[key])).join("")}</div>${section === "status" && draft.slots.demand ? limitsEditor(draft.limits) : ""}${section === "energy" ? devicesEditor(hass, draft) : section === "water" ? priceEditor(draft.water_price) : ""}`;
 }
 
 function picker(hass, ui) {
@@ -268,13 +285,13 @@ function picker(hass, ui) {
 
 export function editView({ hass, ui }) {
   const { editor } = ui;
-  if (!editor.draft) return `<div class="editor"><div class="row"><h1>Edit the house pages</h1>${button("cancel", "", "Close", "w")}</div><div class="card fill" role="status"><p class="q">${esc(editor.problem ?? "Opening the editor…")}</p></div></div>`;
+  if (!editor.draft) return `<div class="editor"><div class="row"><h1>Settings</h1>${button("cancel", "", "Close", "w")}</div>${settingsTabs("house")}<div class="card fill" role="status"><p class="q">${esc(editor.problem ?? "Opening the editor…")}</p></div></div>`;
   const { draft } = editor;
   const problems = editor.problems.map((problem, index) => ({ problem, index })).filter(({ problem }) => problemPath(draft, problem));
   const actions = editor.leaving
     ? `<span class="q">Lose your changes?</span>${button("stay", "", "Keep editing", "w")}${button("leave", "", "Lose them", "d")}`
     : `${button("cancel", "", "Cancel", "w")}${button("save", "", editor.saving ? "Saving…" : "Save", "d", editor.saving || editor.conflict ? "disabled" : "")}`;
-  return `<div class="editor" ${editor.picker ? "inert" : ""}><div class="row bar"><h1>Edit the house pages</h1><div class="group">${actions}</div></div>
+  return `<div class="editor" ${editor.picker ? "inert" : ""}><div class="row bar"><h1>Settings</h1><div class="group">${actions}</div></div>${settingsTabs("house")}
     ${editor.conflict ? `<div class="card warn" role="alert"><div><strong>Someone else changed the house pages</strong><div class="q">Your changes can’t be saved over theirs. Load the newer version and make them again.</div></div>${button("reload", "", "Load the newer version")}</div>` : ""}
     ${editor.problem ? `<div class="card warn" role="alert"><strong>${esc(editor.problem)}</strong></div>` : ""}
     ${problems.map(({ problem, index }) => `<div class="card warn"><div><strong>${esc(problemTitle(problem))}</strong><div class="q">${problem.reason === "disabled" ? "It’s hidden until it’s turned on again, or you choose another." : "It was removed from Home Assistant. It’s hidden until you choose."}</div></div><div class="group">${button("fix", "", "Choose another", "", `data-value="${index}"`)}${button("drop", "", "Remove", "ghost", `data-value="${index}"`)}</div></div>`).join("")}

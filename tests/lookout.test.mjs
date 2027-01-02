@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { inspect } from "node:util";
-import { alarmKey, alarmStage, alarmView, announce, asideView, keypad, lasting, left, needsCode, purpose, tabletMove } from "../custom_components/house_lookout/frontend/alarm.js";
+import { alarmKey, alarmStage, alarmView, announce, asideView, keypad, lasting, left, needsCode, purpose, tabletMove, visiting, visitorView } from "../custom_components/house_lookout/frontend/alarm.js";
 import { Guard, Link } from "../custom_components/house_lookout/frontend/guard.js";
 import { actions, alarmCamera, camerasOf, chosen, clockSeconds, dayStart, filtered, headline, kindOf, lookoutPage, mainCamera, modeSpans, range, sensorView, sirenArea, stayed, wantedCameras } from "../custom_components/house_lookout/frontend/lookout.js";
 import { STYLE } from "../custom_components/house_lookout/frontend/style.js";
@@ -409,4 +409,17 @@ test("sound words and styles", () => {
     const words = (lookoutPage(context) + alarmView(context, "")).replace(/<[^>]*>/g, " ");
     assert.ok(!/\w'\w|—/.test(words), name);
   }
+});
+
+test("a doorbell's camera comes up, can be closed, and never covers an alarm or stale news", () => {
+  const showing = { id: "1-1", camera: "camera.porch", title: "<b>Door</b>", until: 99 };
+  const guard = { live: true, shut: null, data: { showing } };
+  assert.equal(visiting({ guard }), showing);
+  assert.equal(visiting({ guard: { ...guard, shut: "1-1" } }), null);
+  assert.equal(visiting({ guard: { ...guard, shut: "1-0" } }), showing, "the next ring comes up again");
+  assert.equal(visiting({ guard: { ...guard, live: false } }), null);
+  assert.equal(visiting({ guard: { ...guard, data: { showing: null } } }), null);
+  const html = visitorView(showing, "");
+  assert.ok(!html.includes("<b>Door") && /data-do="shut" data-value="1-1"/.test(html));
+  assert.deepEqual(wantedCameras({ guard, hass: {}, tab: "home" }, "visitor"), { stills: ["camera.porch"], live: "camera.porch" });
 });

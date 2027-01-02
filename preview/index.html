@@ -4,7 +4,7 @@
 <body><div id="label">Preview, pretend data</div>
 <script type="module">
 // To open it: python3 -m http.server 8765 --bind 127.0.0.1, run in this folder, then http://127.0.0.1:8765/preview/
-// Options: ?tab=rooms&room=workshop&night&drive&stale&missing&guest&family=1..10|together|far&edit=rooms&menu&lost&nowater&blank&warm&in&low&usage=1500
+// Options: ?tab=rooms&room=workshop&night&drive&stale&missing&guest&family=1..10|together|far&edit=rooms&menu&lost&nowater&blank&warm&in&low&usage=1500&two&recorded=3&car&back=1&price=
 // Other countries: ?lang=de&country=DE&currency=EUR&units=mi
 import { FAMILY, FakeHome } from "./fake.js";
 const q = new URLSearchParams(location.search);
@@ -21,11 +21,13 @@ if (kind === "together") family = [...family, ...extra].map((each) => each.with(
 if (kind === "far") family = [...family, ...extra].map((each, i) => each.with(2, ["Corner Shop On The Hill", "The Very Long Name Of A Workplace", "Cinema", "Museum", "School", "Work", "Gym", "Station", "Library", "Swimming Pool"][i]));
 if (q.has("low")) { family[2][7] = { driving: true, speed: 0 }; if (family[3]) family[3][4] = 12; }
 if (q.has("clock") || q.has("in")) family = family.map((each) => (q.get("clock") === "home" || each[2] === "zone.harbour_house" ? each.with(2, "home") : each));
-const home = new FakeHome({ now, family, dark: q.has("night"), admin: !q.has("guest"), missing: q.has("missing"), waterDays: q.has("nowater") ? 0 : 7, blank: q.has("blank"),
+const home = new FakeHome({ now, family, dark: q.has("night"), admin: !q.has("guest"), missing: q.has("missing"), waterDays: q.has("nowater") ? 0 : 7, blank: q.has("blank"), two: q.has("two"), recorded: Number(q.get("recorded") ?? 14),
   locale: q.has("lang") ? { language: q.get("lang") } : {}, config: { country: q.get("country") ?? "GB", currency: q.get("currency") ?? "GBP", unit_system: { length: q.get("units") ?? "km" } } });
 if (q.has("lost")) home.connected = false;
 if (q.has("offline")) for (const id of ["sensor.living_temperature", "sensor.rate", "sensor.demand", "climate.hall", "sensor.meter", "sensor.hatchback_battery", "camera.meter", "sensor.gas_cost", "weather.home", "sensor.forecast", "event.today", "event.tomorrow", "light.corner"]) home.states[id] = { ...home.states[id], state: "unavailable" };
 if (q.has("usage")) home.states["sensor.demand"].state = q.get("usage");
+if (q.has("car")) { home.states["sensor.car_charger_power"].state = "7.1"; home.states["sensor.demand"].state = "7640"; home.states["sensor.cabin_heater_power"].state = "310"; }
+if (q.has("price")) home.layout.water_price = Number(q.get("price")) || null;
 if (q.has("warm")) {
   home.states["sensor.heating_status"].attributes.current_heating_demand_percent = 35;
   home.states["sensor.forecast"].attributes.forecast.slice(0, 24).forEach((row) => { row.heating_demand_percent = 35; });
@@ -44,5 +46,6 @@ if (!q.has("mapwait")) window.loadCardHelpers = async () => { throw new Error("N
 window.home = home; window.page = page;
 if (q.get("room")) page._ui.room = q.get("room");
 if (q.get("tab")) setTimeout(() => page._do_tab({ value: q.get("tab") }), 200);
+if (q.get("back")) setTimeout(() => page._do_back({ value: q.get("back") }), 400);
 if (q.has("edit")) setTimeout(async () => { await page._do_edit(); const section = q.get("edit"); if (section) page._do_section({ value: section }); if (q.get("open")) page._do_open_room({ value: q.get("open") }); if (q.get("control")) page._do_open_control({ value: q.get("control") }); if (q.get("pick")) page._do_pick({ path: q.get("pick") }); }, 300);
 </script></body></html>

@@ -259,6 +259,23 @@ BAD = {
     "limit not a number": _spoil(("limits", "high"), "800"),
     "limit a truth": _spoil(("limits", "high"), True),
     "limit missing": lambda layout: layout["limits"].pop("high"),
+    "water price of nothing": _spoil(("water_price",), 0),
+    "water price not a number": _spoil(("water_price",), "3.85"),
+    "water price a truth": _spoil(("water_price",), True),
+    "water price without end": _spoil(("water_price",), float("nan")),
+    "device without a name": _spoil(
+        ("devices",), [{"id": "a", "name": " ", "power": {"id": None, "entity_id": "sensor.a"}}]
+    ),
+    "device that isn't a sensor": _spoil(
+        ("devices",), [{"id": "a", "name": "A", "power": {"id": None, "entity_id": "switch.a"}}]
+    ),
+    "too many devices": _spoil(
+        ("devices",),
+        [
+            {"id": f"d{i}", "name": "A", "power": {"id": None, "entity_id": "sensor.a"}}
+            for i in range(21)
+        ],
+    ),
     "unknown slot": _spoil(("slots", "lock"), {"id": None, "entity_id": "lock.front"}),
     "wrong kind": _spoil((*CONTROL, "ref"), {"id": None, "entity_id": "lock.front"}),
     "wrong slot kind": _spoil(("slots", "rate"), {"id": None, "entity_id": "light.a"}),
@@ -308,6 +325,7 @@ async def test_older_file_is_upgraded(hass, house, hass_storage):
     old["rooms"][0]["name"] = "Kept"
     del old["theme"]
     del old["limits"]
+    del old["devices"], old["water_price"], old["slots"]["use_gas"]
     del old["household"]
     old["sections"] = [{"key": "cars", "visible": False}, {"key": "gone", "visible": True}]
     old["slots"] = {"retired": {"id": None, "entity_id": "sensor.x"}}
@@ -319,6 +337,8 @@ async def test_older_file_is_upgraded(hass, house, hass_storage):
     assert {section["key"] for section in layout["sections"]} == set(SECTIONS)
     assert set(layout["slots"]) == set(SLOTS) and layout["theme"] == "home_assistant"
     assert layout["limits"] == {"high": 800, "very_high": 1200}
+    assert layout["devices"] == [] and layout["water_price"] is None
+    assert layout["slots"]["use_gas"] is None
     assert layout["household"] == "tiles"
 
 
@@ -345,6 +365,30 @@ async def test_damaged_file_is_kept_and_replaced(hass, house, hass_storage, data
     assert house.panel.layout == blank_layout()
     assert hass_storage[f"{KEY}_unusable"]["data"]["layout"] == data
     assert "can't be used" in caplog.text
+
+
+async def test_devices_follow_a_rename_and_are_missed(hass, house):
+    plug = house.add("sensor.plug_power", "40")
+    await house.start()
+    layout = draft(house)
+    layout["devices"] = [
+        {"id": "plug", "name": "Plug", "power": {"id": None, "entity_id": plug.entity_id}}
+    ]
+    layout["water_price"] = 3.85
+    await house.panel.async_save(house.panel.revision, layout)
+    shown = house.panel.view(True)["layout"]
+    assert shown["devices"] == [{"id": "plug", "name": "Plug", "power": "sensor.plug_power"}]
+    assert shown["water_price"] == 3.85
+    registry = er.async_get(hass)
+    registry.async_update_entity(plug.entity_id, new_entity_id="sensor.socket_power")
+    await settle(hass)
+    assert house.panel.view(True)["layout"]["devices"][0]["power"] == "sensor.socket_power"
+    registry.async_remove("sensor.socket_power")
+    hass.states.async_remove("sensor.socket_power")
+    await settle(hass)
+    assert house.panel.view(True)["layout"]["devices"] == []
+    [problem] = house.panel.edit()["problems"]
+    assert (problem["kind"], problem["id"], problem["about"]) == ("device", "plug", {"of": "Plug"})
 
 
 def test_upgrade_leaves_nonsense_to_the_checker():

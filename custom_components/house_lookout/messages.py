@@ -124,6 +124,12 @@ async def _press(lookout: Lookout, user: Any, msg: Message) -> Message:
     return {}
 
 
+@_command("security/touched")
+async def _touched(lookout: Lookout, user: Any, msg: Message) -> Message:
+    lookout.tablets.touched(user)
+    return {}
+
+
 @_command("security/history", {vol.Required("from"): _TIME, vol.Required("to"): _TIME})
 async def _history(lookout: Lookout, user: Any, msg: Message) -> Message:
     found = lookout.history.query(msg["from"], msg["to"])[-_MOST_EVENTS:]

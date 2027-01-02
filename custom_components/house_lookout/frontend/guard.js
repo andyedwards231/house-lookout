@@ -92,6 +92,7 @@ export class Guard {
       if (event.type === "pointerdown") this._down = true;
       if (event.type === "pointerup" || event.type === "pointercancel") this._down = false;
       this._arrange();
+      this._using();
     };
     for (const name of ["pointerdown", "pointerup", "pointercancel", "keydown", "wheel", "input"]) window.addEventListener(name, touch, { signal, capture: true, passive: true });
     window.addEventListener("keydown", (event) => this._key(event), { signal });
@@ -172,7 +173,7 @@ export class Guard {
     this._context = context;
     const wanted = showing ? wantedCameras(context, alarm) : { stills: [], live: null };
     this._stills(wanted.stills, wanted.live ?? wanted.stills[0]);
-    this._live(wanted.live, this.page.shadowRoot.querySelector(alarm ? '.alarm [data-keep="live"]' : '.page [data-keep="live"]'));
+    this._live(wanted.live, this.page.shadowRoot.querySelector(alarm ? ':is(.alarm,.visitor) [data-keep="live"]' : '.page [data-keep="live"]'));
     if (showing && lookout && view.live && view.data.finished) this._history();
   }
 
@@ -603,6 +604,15 @@ export class Guard {
   /** Night on a tablet is when Lookout is its main page: while Night is on, or between the times chosen for it. */
   _isNight() { return this.view.data.tablet_night ?? this.view.data.mode === "night"; }
 
+  /** Tell Lookout someone is using this tablet, so it leaves the screen on. */
+  _using() {
+    if (!this.view.data?.tablet_touches || !this.view.live || performance.now() - (this._told ?? -Infinity) < 20_000) return;
+    this._told = performance.now();
+    this.page._hass.callWS({ type: `${SECURITY}/touched` }).catch(() => {});
+  }
+
+  do_shut({ value }) { this.view.shut = value; this.page._draw(); }
+
   /** The page a tablet starts on: the first one with anything on it. */
   _first() { return shownTabs({ layout: this.page._layout })[0][0]; }
 
@@ -611,10 +621,10 @@ export class Guard {
     const { view, page } = this;
     if (!view.data?.tablet || !view.live) return;
     const { tab, wait } = tabletMove({
-      tablet: true, night: this._isNight(), go: this._go ?? null, home: this._first(), back: (view.data.tablet_return ?? 120) * 1000, tab: page._ui.tab, down: Boolean(this._down) && performance.now() - this._touched < MINUTE, idle: performance.now() - this._touched,
+      tablet: true, night: this._isNight(), go: this._go ?? null, home: this._first(), back: (view.data.tablet_return ?? 120) * 1000, tab: page._ui.back ? "an earlier day" : page._ui.tab, down: Boolean(this._down) && performance.now() - this._touched < MINUTE, idle: performance.now() - this._touched,
       busy: Boolean(page._ui.editor || page._ui.setup || view.done || view.code || alarming(view.data)),
     });
-    if (tab) { this._go = null; if (page._ui.tab !== tab) page._do_tab({ value: tab }); }
+    if (tab) { this._go = null; if (page._ui.tab !== tab || page._ui.back) page._do_tab({ value: tab }); }
     else if (wait) this._moveTimer = setTimeout(() => this._arrange(), wait + 20);
   }
 

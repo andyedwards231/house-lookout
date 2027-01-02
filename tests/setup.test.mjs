@@ -1,7 +1,7 @@
 // Setup: every control, nothing chosen in advance, and exactly what is sent. Run with: node --test tests/*.test.mjs
 import assert from "node:assert/strict";
 import test from "node:test";
-import { SETUP_STYLE, areaUses, duration, setupActions, setupView } from "../custom_components/house_lookout/frontend/setup.js";
+import { SETUP_STYLE, areaUses, duration, setupActions, setupView, toSettings } from "../custom_components/house_lookout/frontend/setup.js";
 import { candidates, tidy, unfinished, wayTo } from "../custom_components/house_lookout/frontend/setup-choices.js";
 import { FakeSetup, blank, full, ref } from "../preview/fake-setup.js";
 
@@ -177,12 +177,23 @@ test("a full home, built a tap at a time", async () => {
   await page.choose("upstairs", "binary_sensor.landing_motion");
   await page.press("step", { path: "entry_seconds", by: "1" });
   await page.press("more");
+  await page.set("car_reminder", false);
+  toSettings(page, "tablets");
   await page.choose("tablets", "user2");
   const [tablet] = page.setup.draft.tablets;
   await page.choose(`tablets/${tablet.id}/screen`, "switch.tablet_screen");
   await page.choose(`tablets/${tablet.id}/battery`, "sensor.tablet_battery");
+  await page.choose(`tablets/${tablet.id}/wake`, "binary_sensor.landing_motion");
+  await page.set(`tablets/${tablet.id}/screen_off`, 2);
+  await page.choose(`tablets/${tablet.id}/charger`, "switch.tablet_charger");
+  await page.press("step", { path: `tablets/${tablet.id}/charge_to`, by: "-1" });
+  await page.choose("shows", "binary_sensor.doorbell_visitor");
+  const [show] = page.setup.draft.shows;
+  await page.choose(`shows/${show.id}/camera`, "camera.drive");
+  page.type(`shows/${show.id}/name`, " Someone’s at the door ");
   await page.set("hide_sidebar", true);
-  await page.set("car_reminder", false);
+  toSettings(page, "lookout");
+  await page.press("go", { step: "modes" });
 
   await page.press("next");
   await page.set("preset", "strict");
@@ -212,7 +223,8 @@ test("a full home, built a tap at a time", async () => {
     people: [{ id: sam.id, name: "Sam", refs: [ref("person.sam"), ref("device_tracker.sam_app"), ref("device_tracker.sam_circle")] }, { id: alex.id, name: "Lex", refs: [ref("person.alex")] }],
     night_on: { how: "time", from: "23:00", to: "06:30", follow: null, follow_state: "on" }, away_on: "auto", upstairs: [ref("binary_sensor.landing_motion")],
     entry_seconds: 60, preset: "own", first: 30, second: 60, signs: 2, movers: true, practice: { on: true, days: 13, until: null }, ai: { on: true, ref: ref("ai_task.pictures") },
-    tablets: [{ id: tablet.id, name: "Hall tablet", user_id: "user2", screen: ref("switch.tablet_screen"), battery: ref("sensor.tablet_battery") }],
+    tablets: [{ id: tablet.id, name: "Hall tablet", user_id: "user2", screen: ref("switch.tablet_screen"), battery: ref("sensor.tablet_battery"), wake: [ref("binary_sensor.landing_motion")], screen_off: 2, warn: 20, charger: ref("switch.tablet_charger"), charge_from: 20, charge_to: 80 }],
+    shows: [{ id: show.id, name: "Someone’s at the door", when: ref("binary_sensor.doorbell_visitor"), camera: ref("camera.drive"), seconds: 30 }],
     tablet_return: 120, tablet_night: { how: "night", from: "22:30", to: "06:30" }, hide_sidebar: true, car_reminder: false, history_days: 15, wording: { lingering: "Someone is by the house." }, scripts: { break_in: ref("script.close_curtains") }, finished: false,
   });
   assert.ok(new Set([drive, car, door, hall].map((each) => each.id)).size === 4 && drive.id);
@@ -235,7 +247,7 @@ test("answers that no longer apply are cleared, not sent on quietly", () => {
 /* ---------- Every control ---------- */
 
 test("every control on every page works, and every page is sound markup", async () => {
-  const starts = [["areas"], ["areas", "a1"], ["areas", "a2"], ["areas", "a3"], ["areas", "a5"], ["sound"], ["modes"], ["strict"], ["check"]];
+  const starts = [["areas"], ["areas", "a1"], ["areas", "a2"], ["areas", "a3"], ["areas", "a5"], ["sound"], ["modes"], ["tablets"], ["strict"], ["check"]];
   let pressed = 0;
   const sound = (html, why) => {
     assert.ok(!/undefined|NaN|\[object/.test(html), `${why}: ${html.match(/.{60}(undefined|NaN|\[object).{30}/)?.[0]}`);
@@ -254,6 +266,7 @@ test("every control on every page works, and every page is sound markup", async 
     for (const { data, disabled } of first.controls()) {
       if (disabled) continue;
       const page = await ready();
+      if (data.do === "settings") { page._do_edit = () => {}; toSettings(page, data.value); await tick(); if (page.setup) sound(page.html, data.value); continue; }
       assert.equal(typeof setupActions[data.do], "function", data.do);
       await setupActions[data.do].call(page, data, codeForm("", ""));
       await tick();
@@ -275,7 +288,7 @@ test("names from Home Assistant never become markup", async () => {
   settings.wording.entry = NASTY;
   settings.sirens[1].sound = NASTY;
   const page = new Page(fake);
-  for (const step of ["areas", "sound", "modes", "strict", "check"]) {
+  for (const step of ["areas", "sound", "modes", "tablets", "strict", "check"]) {
     await setupActions.open.call(page, { step });
     await tick();
     for (const area of step === "areas" ? [null, ...settings.areas.map((each) => each.id)] : [null]) {
@@ -479,8 +492,7 @@ test("tests save first, are sent once each, and say what happened", async () => 
 });
 
 test("hiding Home Assistant's sidebar is a choice, and says how to get it back", async () => {
-  const page = await open({ settings: full() }, "modes");
-  await page.press("more");
+  const page = await open({ settings: full() }, "tablets");
   assert.equal(page.setup.draft.hide_sidebar, false);
   assert.ok(!page.html.includes("still opens it"));
   await page.set("hide_sidebar", true);
@@ -490,11 +502,9 @@ test("hiding Home Assistant's sidebar is a choice, and says how to get it back",
 });
 
 test("when a wall tablet changes page by itself is a choice, once there is one", async () => {
-  const none = await open({}, "modes");
-  await none.press("more");
+  const none = await open({}, "tablets");
   assert.ok(!none.html.includes("Go back to the first page"));
-  const page = await open({ settings: full() }, "modes");
-  await page.press("more");
+  const page = await open({ settings: full() }, "tablets");
   assert.match(page.html, /At night it goes back to Lookout instead/);
   await page.set("tablet_return", 0);
   assert.match(page.html, /It stays on whichever page was opened/);
@@ -515,9 +525,50 @@ test("when a wall tablet changes page by itself is a choice, once there is one",
 test("a tablet signed in as an administrator is warned about", async () => {
   const settings = full();
   settings.tablets[0].user_id = "user1";
-  const page = await open({ settings }, "modes");
-  await page.press("more");
+  const page = await open({ settings }, "tablets");
   assert.match(page.html, /won’t ask for the code/);
+});
+
+test("a charger needs a battery to go by, and room between starting and stopping", async () => {
+  const page = await open({ settings: full() }, "tablets");
+  assert.match(page.html, /<h1>Settings<\/h1>/);
+  assert.ok(!page.html.includes("Start at"), "nothing to ask without a charger");
+  await page.choose("tablets/t1/charger", "switch.tablet_charger");
+  assert.match(page.html, /only told if it still falls to 15%/);
+  const wrong = () => unfinished(tidy(page.setup.draft));
+  assert.equal(wrong(), null);
+  Object.assign(page.setup.draft.tablets[0], { charge_from: 80, charge_to: 85 });
+  assert.match(wrong().text, /at least 10%/);
+  Object.assign(page.setup.draft.tablets[0], { charge_from: 20, battery: null });
+  assert.deepEqual([wrong().step, wrong().field], ["tablets", "tablets/t1"]);
+});
+
+test("a doorbell needs a camera to show", async () => {
+  const page = await open({ settings: full() }, "tablets");
+  await page.choose("shows", "binary_sensor.doorbell_visitor");
+  await page.press("save");
+  assert.match(page.setup.problem, /which camera/);
+  assert.equal(page.sent("save").length, 0);
+  const [show] = page.setup.draft.shows;
+  assert.equal(show.name, "Someone’s at the door");
+  await page.press("drop", { path: `shows/${show.id}` });
+  assert.deepEqual(page.setup.draft.shows, []);
+});
+
+test("wall tablets and Lookout share a draft, and the house pages ask about it first", async () => {
+  const page = await open({ settings: full() }, "tablets");
+  let house = 0;
+  page._do_edit = () => { house += 1; };
+  await page.set("hide_sidebar", true);
+  toSettings(page, "lookout");
+  assert.equal(page.setup.step, "areas");
+  assert.equal(page.setup.draft.hide_sidebar, true);
+  toSettings(page, "house");
+  assert.equal(house, 0);
+  assert.match(page.html, /You have changes that aren’t saved/);
+  await page.press("save-close");
+  assert.equal(page.fake.settings.hide_sidebar, true);
+  assert.deepEqual([house, page.setup], [1, null]);
 });
 
 test("trouble opening says so and can be tried again", async () => {

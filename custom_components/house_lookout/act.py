@@ -1106,18 +1106,32 @@ class Actor:
     def wake_tablets(self) -> None:
         """Turn on the screens of the wall tablets."""
         for tablet in self.settings.get("tablets") or ():
-            name = f"The screen of {tablet.get('name') or 'a tablet'}"
-            if not (entity_id := self._find(tablet.get("screen"), "screen", name)):
-                continue
-            domain = entity_id.split(".")[0]
-            if domain == "button":
-                service = "button.press"
-            elif domain in ("switch", "light"):
-                service = f"{domain}.turn_on"
-            else:
-                continue
-            data = {"entity_id": entity_id}
-            self._send(service, data, f"screen:{entity_id}", f"{name} couldn’t be turned on.")
+            self.turn_screen(tablet, True)
+
+    @callback
+    def turn_screen(self, tablet: dict[str, Any], on: bool) -> None:
+        """Turn a wall tablet's screen on or off."""
+        name = f"The screen of {tablet.get('name') or 'a tablet'}"
+        self._turn(tablet.get("screen"), "screen", name, on)
+
+    @callback
+    def turn_charger(self, tablet: dict[str, Any], on: bool) -> None:
+        """Turn a wall tablet's charger on or off."""
+        name = f"The charger of {tablet.get('name') or 'a tablet'}"
+        self._turn(tablet.get("charger"), "charger", name, on)
+
+    def _turn(self, ref: dict[str, Any] | None, what: str, name: str, on: bool) -> None:
+        entity_id = self._find(ref, what, name)
+        domain = entity_id.split(".")[0] if entity_id else None
+        word = "on" if on else "off"
+        if domain in ("switch", "light"):
+            service = f"{domain}.turn_{word}"
+        elif domain == "button" and on:
+            service = "button.press"
+        else:
+            return
+        text = f"{name} couldn’t be turned {word}."
+        self._send(service, {"entity_id": entity_id}, f"{what}:{entity_id}", text)
 
     def _script(self, step: str, area_id: str | None) -> None:
         ref = (self.settings.get("scripts") or {}).get(step)

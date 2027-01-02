@@ -57,6 +57,7 @@ from .notify import Phones
 from .presence import Presence
 from .routine import Routine
 from .settings import (
+    TABLET_USES,
     Ref,
     Settings,
     SettingsStore,
@@ -67,6 +68,7 @@ from .settings import (
     to_config,
 )
 from .story import Story
+from .tablets import Tablets
 from .watch import Watch
 
 _LOGGER = logging.getLogger(__name__)
@@ -123,6 +125,7 @@ class Lookout:
         self.story = Story(self.history, self.cameras)
         self.engine = Engine(Config(), None, self.now())
         self.routine = Routine(self)
+        self.tablets = Tablets(self)
         self.memo: dict[str, Any] = {}  # Small things to remember over a restart.
         self.failed: dict[str, dict[str, Any]] = {}  # Devices that stopped answering.
         self.lines: dict[tuple[str, str, str | None], str] = {}  # Said about incidents now.
@@ -173,6 +176,7 @@ class Lookout:
         self.phones.async_start()
         self._carry_out(actions, True)
         self._start_following()
+        self.tablets.start()
         if self.mode is not Mode.OFF and not self.settings["finished"]:
             self.set_mode(Mode.OFF)
         self._stops.append(async_track_time_interval(self.hass, self._every_so_often, _ROUTINE))
@@ -188,6 +192,7 @@ class Lookout:
         self.watch.stop()
         self.presence.stop()
         self.routine.stop()
+        self.tablets.stop()
         self.phones.async_stop()
         for timer in (self._timer, self._show_timer, self._fault_timer):
             if timer:
@@ -254,13 +259,14 @@ class Lookout:
         else:
             self._start_following()
         self.routine.new_settings()
+        self.tablets.start()
         self._changed()
         await issues.async_refresh(self)
 
     def _to_follow(self) -> list[Any]:
         """Everything Watch and Presence were made from."""
         settings = self._guarded
-        uses = ("lights", "speakers", "voice", "script", "ai", "follow", "screen", "battery")
+        uses = ("lights", "speakers", "voice", "script", "ai", "follow", *TABLET_USES)
         return [
             [
                 (link.use, link.area and link.area["id"], ref_key(link.ref))
@@ -378,6 +384,7 @@ class Lookout:
             self.memo["code"] = True  # So that it's missed if its file goes.
         self._tick()  # In case the clock was changed.
         self.routine.check(now)
+        self.tablets.check(now)
         if self.missing.check(self.settings, now):
             self._start(issues.async_refresh(self))
         self._changed()
@@ -742,6 +749,8 @@ class Lookout:
             "needs_code": self.needs_code(user),
             "tablet_night": self.is_tablet(user) and self.routine.tablet_night(self.now()),
             "tablet_return": self.settings["tablet_return"],
+            "tablet_touches": self.tablets.wants_touches(user),
+            "showing": self.tablets.showing() if self.is_tablet(user) else None,
             "hide_sidebar": self.settings["hide_sidebar"]
             and (self.is_tablet(user) or not user.is_admin),
         }

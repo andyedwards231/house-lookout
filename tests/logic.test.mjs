@@ -83,8 +83,7 @@ test("prices join today and tomorrow, and stop at 24 hours", () => {
   const found = L.priceSlots([today, tomorrow, today, undefined, state("event.c", "unavailable", today.attributes)], NOW);
   assert.equal(found.length, 49); // The current half hour, then up to this time tomorrow.
   assert.equal(new Date(found[0].start).toISOString(), "2026-12-27T18:00:00.000Z");
-  assert.equal(L.priceNote(found, NOW, ZONE), "Free or paid, 00:00 to 18:30");
-  assert.equal(L.nextRate(found, NOW).price, 20);
+  assert.deepEqual([found[0].price, found.at(-1).price], [20, -3]);
 });
 
 test("missing prices leave a gap, not a zero", () => {

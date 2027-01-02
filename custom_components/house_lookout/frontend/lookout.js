@@ -347,6 +347,7 @@ export function lookoutPage(context) {
 /** Which still pictures and which live camera the screen needs now. */
 export function wantedCameras(context, alarm) {
   const { guard, hass, tab } = context;
+  if (alarm === "visitor") return { stills: [guard.data.showing.camera], live: guard.data.showing.camera };
   if (!guard.live || !guard.data?.finished) return { stills: [], live: null };
   const cameras = camerasOf(guard.data, hass);
   if (alarm) {

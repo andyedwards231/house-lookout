@@ -102,6 +102,15 @@ def _limits(value: Any) -> dict[str, int]:
     return dict(value)
 
 
+def _price(value: Any) -> float | None:
+    """The price of a cubic metre of water, or nothing."""
+    if value is None:
+        return None
+    if type(value) not in (int, float) or not 0 < value <= 1000:
+        raise vol.Invalid("the water price isn't a sensible number")
+    return value
+
+
 def _unique(key: str):
     def check(items: list[dict]) -> list[dict]:
         if len({item[key] for item in items}) != len(items):
@@ -206,6 +215,17 @@ SCHEMA = vol.Schema(
             6,
             _unique("id"),
         ),
+        # What can be seen using electricity, each by its power sensor.
+        vol.Optional("devices", default=list): _many(
+            {
+                vol.Required("id"): _KEY,
+                vol.Required("name"): _name,
+                vol.Required("power"): _ref(("sensor",)),
+            },
+            20,
+            _unique("id"),
+        ),
+        vol.Optional("water_price", default=None): _price,
         vol.Required("rooms"): _many(_ROOM, 30, _unique("id")),
         # Things a person took off the panel. They never come back by themselves.
         vol.Optional("removed", default=list): _many(_ANY_REF, 1000),
@@ -233,6 +253,7 @@ def upgrade_layout(value: Any) -> Any:
     layout: Layout = {"theme": THEMES[0], "household": HOUSEHOLD[0]}
     layout |= {"slots": {}, "limits": dict(LIMITS)}
     layout |= {"places": [], "people": [], "cars": [], "rooms": []}
+    layout |= {"devices": [], "water_price": None}
     layout |= {key: item for key, item in value.items() if key in (*layout, "sections", "removed")}
     seen = [
         section
@@ -305,6 +326,9 @@ def _places(layout: Layout) -> Iterator[tuple[dict, Ref, dict]]:
         for key in ("battery", "range"):
             if car[key]:
                 yield {"kind": "car", "id": car["id"], "key": key}, car[key], {"of": car["name"]}
+    for device in layout["devices"]:
+        where = {"kind": "device", "id": device["id"], "key": "power"}
+        yield where, device["power"], {"of": device["name"]}
     for room in layout["rooms"]:
         for key in ROOM_READINGS:
             if room[key]:
@@ -464,6 +488,12 @@ def resolve_layout(hass: HomeAssistant, layout: Layout) -> dict[str, Any]:
             for car in layout["cars"]
             if now(car["battery"]) or now(car["range"])
         ],
+        "devices": [
+            {"id": device["id"], "name": device["name"], "power": power}
+            for device in layout["devices"]
+            if (power := now(device["power"]))
+        ],
+        "water_price": layout["water_price"],
         "rooms": [
             {
                 "id": room["id"],

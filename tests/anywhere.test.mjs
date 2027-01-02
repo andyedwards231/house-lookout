@@ -92,6 +92,7 @@ test("tabs with nothing to show are known", () => {
   const people = new FakeHome({ now: NOW });
   people.layout.rooms = [{ ...people.layout.rooms[0], temperature: null, humidity: null, controls: [] }];
   people.layout.slots = Object.fromEntries(Object.keys(people.layout.slots).map((key) => [key, null]));
+  people.layout.devices = [];
   assert.deepEqual(empty(people), ["rooms", "energy"]);
   people.layout.slots.demand = { id: null, entity_id: "sensor.demand" };
   assert.deepEqual(empty(people), ["rooms"]);
@@ -120,9 +121,10 @@ test("only what was chosen is shown", () => {
   const first = words(page(home, "home"));
   for (const word of ["Gas", "No prices yet", "Heating forecast", "Parcel", "Next bin", "Water", "Cars", "Meter offline"]) assert.ok(!first.includes(word), word);
   for (const word of ["Electricity 27.4p Rate now", "Household", "Living Room", "Mode"]) assert.ok(first.includes(word), `${word} in ${first}`);
+  home.layout.slots.use_gas = null;
   const energy = words(page(home, "energy"));
-  for (const word of ["Gas", "Water", "Next rate", "No prices"]) assert.ok(!energy.includes(word), word);
-  assert.match(energy, /27\.4p Rate now 206 W Using now/);
+  for (const word of ["Gas", "Water", "Cheapest", "No prices"]) assert.ok(!energy.includes(word), word);
+  assert.match(energy, /Using now 206 W.*Price now 27\.4p/);
   const flow = without(new FakeHome({ now: NOW }), "water_meter", "water_camera");
   assert.match(words(page(flow, "home")), /Water Not running/);
   assert.ok(!words(page(flow, "energy")).includes("offline"));

@@ -4,7 +4,7 @@ import { domainOf, esc } from "./logic.js";
 import {
   KINDS, PRESETS, STEPS, asks, canOffer, candidates, describeRef, drop, findRef, needsVoice, newArea, pick, put, step, tidy, unfinished, wayTo,
 } from "./setup-choices.js";
-import { icon } from "./views.js";
+import { icon, settingsTabs } from "./views.js";
 
 const DOMAIN = "house_lookout";
 const PAGES = [["areas", "Areas"], ["sound", "Alerts and sirens"], ["modes", "Night and Away"], ["strict", "How careful"], ["check", "Check"]];
@@ -12,6 +12,7 @@ const INTROS = {
   areas: ["What should Lookout watch?", "Nothing is chosen for you. Lookout only uses what you add here."],
   sound: ["Who should it tell, and how loudly?", "Sirens for a break-in are separate from everyday alerts."],
   modes: ["When should it be on?", "Night is for when you’re asleep. Away is for when nobody is in."],
+  tablets: ["Wall tablets", "Everything for the screens on your walls, in one place."],
   strict: ["How careful should it be?", "These settings decide how sure Lookout must be before it disturbs anyone."],
 };
 const RISKS = {
@@ -239,18 +240,46 @@ function codeField(setup) {
   return field("code", "Code", "Stops a break-in alarm, and turns Lookout off on a wall tablet.", `${setup.code ? form : `<div class="sopts">${setup.code_set ? dots : ""}${button("code", setup.code_set ? "Change code" : "Set a code", "", { key: "code" })}</div>`}${setup.codeSaid ? `<p class="snote ${setup.code ? "sbad" : ""}" role="status">${esc(setup.codeSaid)}</p>` : ""}`);
 }
 
-function tabletsField(context) {
+const percent = (value) => `${value}%`;
+
+function tabletCard(context, tablet, index) {
   const { setup } = context.ui;
-  const { draft, options } = setup;
-  return field("tablets", "Wall tablets", "Give each one its own Home Assistant account.", `<div class="sstack">${draft.tablets.map((tablet, index) => {
-    const path = `tablets/${tablet.id}`;
-    const user = options.users.find((each) => each.id === tablet.user_id);
-    const label = tablet.name || "this tablet";
-    return `<div class="ssound"><div class="shead"><label class="slabel">Name${box(`${path}/name`, "Tablet name", tablet.name)}</label>${cross(path, label)}</div>
-      ${user ? `<div class="sline"><span>Signed in as</span><b>${esc(user.name)}</b></div>${user.admin ? '<p class="snote sbad">This account is an administrator, so the tablet won’t ask for the code. Use an ordinary account instead.</p>' : ""}` : missing(setup, "Its account", "tablets", "users", index) + pickList(context, "tablets", "users", index)}
-      <div class="slabel"><span>Screen switch, so it can wake up</span>${entities(context, `${path}/screen`, "screen", "Choose a switch", `Choose a screen switch for ${label}`)}</div>
-      <div class="slabel"><span>Battery, to warn you when it’s low</span>${entities(context, `${path}/battery`, "battery", "Choose a sensor", `Choose a battery sensor for ${label}`)}</div></div>`;
-  }).join("")}${opener(setup, "Add a tablet", "tablets", "users")}</div>${pickList(context, "tablets", "users")}`);
+  const path = `tablets/${tablet.id}`;
+  const user = setup.options.users.find((each) => each.id === tablet.user_id);
+  const label = tablet.name || "this tablet";
+  const { screen, battery, charger, warn, charge_from: from, charge_to: to } = tablet;
+  const late = Math.max(1, Math.min(warn, from - 5));
+  const off = tablet.screen_off ? `After nobody has touched it${tablet.wake.length ? " and nothing has moved there" : ""}. Never during an alarm.` : "Lookout leaves it on. Something else can still turn it off.";
+  return `<div class="scard" data-field="${esc(path)}"><div class="shead stitle"><h3>${esc(tablet.name || "New tablet")}</h3>${cross(path, label)}</div>
+    ${field(`${path}/name`, "Name", "", box(`${path}/name`, "Tablet name", tablet.name))}
+    ${field(`${path}/user`, "Its account", "Who the tablet is signed in to Home Assistant as.", user ? `<span class="schip"><span><b>${esc(user.name)}</b></span></span>${user.admin ? '<p class="snote sbad">This account is an administrator, so the tablet won’t ask for the code. Use an ordinary account instead.</p>' : ""}` : missing(setup, "Its account", "tablets", "users", index) + pickList(context, "tablets", "users", index))}
+    ${field(`${path}/screen`, "Screen", "Lets Lookout turn it on for an urgent alert, anything it says aloud, and the cameras below.", entities(context, `${path}/screen`, "screen", "Choose a switch", `Choose a screen switch for ${label}`))}
+    ${screen ? `${field(`${path}/wake`, "Turn on when something moves", "Sensors near the tablet.", entities(context, `${path}/wake`, "wake", "Add a sensor", `Add a movement sensor for ${label}`))}
+    ${field(`${path}/screen_off`, "Turn the screen off", "", choice(setup, `${path}/screen_off`, `Turn off the screen of ${label}`, [[0, "Never"], [1, "1 min"], [2, "2 min"], [5, "5 min"], [10, "10 min"], [30, "30 min"]], tablet.screen_off, off))}` : ""}
+    ${field(`${path}/battery`, "Battery", "", entities(context, `${path}/battery`, "battery", "Choose a sensor", `Choose a battery sensor for ${label}`))}
+    ${battery ? `${field(`${path}/charger`, "Charger", "The smart plug it charges from.", `${entities(context, `${path}/charger`, "charger", "Choose a plug", `Choose a charger for ${label}`)}${charger ? `<div class="sline"><span>Start at</span>${stepper(`${path}/charge_from`, `Start charging ${label} at`, from, percent(from))}</div><div class="sline"><span>Stop at</span>${stepper(`${path}/charge_to`, `Stop charging ${label} at`, to, percent(to))}</div><p class="snote">If the battery stops answering for 10 minutes, the tablet may be flat, so it’s charged for up to 4 hours.</p>` : ""}`)}
+    ${field(`${path}/warn`, "Warn me when it’s low", "A notification on your phone.", choice(setup, `${path}/warn`, `Warn me when the battery of ${label} is low`, [[0, "Never"], [10, "10%"], [15, "15%"], [20, "20%"], [30, "30%"]], warn, charger && warn && late < warn ? `It starts charging at ${from}%, so you’re only told if it still falls to ${late}%.` : ""))}` : ""}</div>`;
+}
+
+/** Cameras that come up on every wall tablet when something happens. */
+function showsField(context) {
+  const { setup } = context.ui;
+  return field("shows", "Doorbell and other cameras", "When something happens, every wall tablet shows a camera for a while, then goes back.", `<div class="sstack">${setup.draft.shows.map((show) => {
+    const path = `shows/${show.id}`;
+    return `<div class="ssound" data-field="${esc(path)}"><div class="shead"><label class="slabel">Words at the top${box(`${path}/name`, "Words at the top", show.name)}</label>${cross(path, show.name || "this camera")}</div>
+      <div class="slabel"><span>When this turns on</span>${entities(context, `${path}/when`, "show_when", "Choose what", "Choose what brings the camera up")}</div>
+      <div class="slabel"><span>Show this camera</span>${entities(context, `${path}/camera`, "show_camera", "Choose a camera")}</div>
+      <div class="slabel"><span>For</span>${choice(setup, `${path}/seconds`, "How long to show it", [[15, "15 s"], [30, "30 s"], [60, "1 min"], [120, "2 min"]], show.seconds)}</div></div>`;
+  }).join("")}${opener(setup, "Add a doorbell or sensor", "shows", "show_when")}</div>${pickList(context, "shows", "show_when")}`);
+}
+
+function tabletsStep(context) {
+  const { setup } = context.ui;
+  const { draft } = setup;
+  return `${draft.tablets.map((tablet, index) => tabletCard(context, tablet, index)).join("")}
+    <div class="scard">${field("tablets", draft.tablets.length ? "Another tablet" : "Add your wall tablet", "Give each one its own Home Assistant account.", `<div class="sopts">${opener(setup, "Add a tablet", "tablets", "users")}</div>${pickList(context, "tablets", "users")}`)}</div>
+    <div class="scard">${draft.tablets.length ? showsField(context) : ""}${tabletPagesField(context)}
+      ${field("hide_sidebar", "Home Assistant’s sidebar", "For wall tablets, and anyone who isn’t an administrator.", choice(setup, "hide_sidebar", "Home Assistant’s sidebar", [[false, "Show"], [true, "Hide"]], draft.hide_sidebar, draft.hide_sidebar ? "Hidden while Lookout is open. The menu button at the top still opens it." : ""))}</div>`;
 }
 
 /** When a tablet changes page by itself. There is nothing to ask without one. */
@@ -273,8 +302,7 @@ function modesStep(context) {
     ${field("upstairs", "What shows it’s you at night?", "Movement here first means someone got out of bed, so it isn’t treated as a break-in.", entities(context, "upstairs", "upstairs", "Add a sensor"))}
     ${codeField(setup)}
     ${field("entry_seconds", "Time to enter your code", "After you open a door that is a way in.", stepper("entry_seconds", "Time to enter your code", draft.entry_seconds, duration(draft.entry_seconds)))}</div>
-    ${more(setup, hasCar ? "Wall tablets, sidebar and car reminder" : "Wall tablets and sidebar", `${tabletsField(context)}${tabletPagesField(context)}
-      ${field("hide_sidebar", "Home Assistant’s sidebar", "For wall tablets, and anyone who isn’t an administrator.", choice(setup, "hide_sidebar", "Home Assistant’s sidebar", [[false, "Show"], [true, "Hide"]], draft.hide_sidebar, draft.hide_sidebar ? "Hidden while Lookout is open. The menu button at the top still opens it." : ""))}${hasCar ? field("car_reminder", "Car reminder", "", choice(setup, "car_reminder", "Car reminder", [[true, "On"], [false, "Off"]], draft.car_reminder, draft.car_reminder ? "Tells you if the car is left unlocked at night." : "")) : ""}`)}`;
+    ${hasCar ? more(setup, "Car reminder", field("car_reminder", "Car reminder", "", choice(setup, "car_reminder", "Car reminder", [[true, "On"], [false, "Off"]], draft.car_reminder, draft.car_reminder ? "Tells you if the car is left unlocked at night." : ""))) : ""}`;
 }
 
 function strictStep(context) {
@@ -324,6 +352,7 @@ function heading(setup) {
 
 function footer(setup) {
   const busy = setup.saving ? "disabled" : "";
+  if (setup.step === "tablets") return `<div class="sfoot">${changed(setup) ? button("save", setup.saving ? "Saving…" : "Save", "go", {}, busy) : button("close", "Done", "go")}</div>`;
   const area = openArea(setup);
   if (area) {
     if (setup.confirm === "area") return `<div class="srisk" role="alert"><p>Remove ${esc(area.name || "this area")}? Lookout will stop watching it.</p><div class="sopts">${button("keep", "Keep it", "go", { path: "area" })}${button("remove-area", "Remove area", "", { sure: 1 }, busy)}</div></div>`;
@@ -342,16 +371,16 @@ function footer(setup) {
 /** The whole of setup. */
 export function setupView(context) {
   const { setup } = context.ui;
-  const top = (words) => `<div class="stop"><h1>Set up Lookout</h1>${words}</div>`;
+  const top = (words) => `<div class="stop"><h1>${setup?.draft && !setup.draft.finished && setup.step !== "tablets" ? "Set up Lookout" : "Settings"}</h1>${words}</div>${settingsTabs(setup?.step === "tablets" ? "tablets" : "lookout", context.layout)}`;
   if (!setup?.draft) return `<div class="setup"><main>${top(button("close", "Close"))}<div class="scard sempty" role="status"><p>${esc(setup?.problem ?? "Opening setup…")}</p>${setup?.problem ? button("reload", "Try again") : ""}</div></main></div>`;
   const [title, intro] = heading(setup);
-  const steps = { areas: areasStep, sound: soundStep, modes: modesStep, strict: strictStep, check: checkStep };
+  const steps = { areas: areasStep, sound: soundStep, modes: modesStep, tablets: tabletsStep, strict: strictStep, check: checkStep };
   const area = openArea(setup);
   return `<div class="setup"><main>${top(setup.leaving ? "" : button("close", "Close"))}
     ${setup.leaving ? `<div class="srisk" role="alert"><p>You have changes that aren’t saved.</p><div class="sopts">${button("save-close", setup.saving ? "Saving…" : "Save and close", "go", {}, setup.saving || setup.conflict ? "disabled" : "")}${button("stay", "Keep editing")}${button("leave", "Lose them")}</div></div>` : ""}
     ${setup.conflict ? `<div class="srisk" role="alert"><p><b>Someone else changed these settings.</b> Your changes can’t be saved over theirs. Load the newer version and make them again.</p>${button("reload", "Load the newer version", "go")}</div>` : ""}
     ${setup.problem ? `<div class="srisk said" role="alert"><p><b>${esc(setup.problem)}</b></p></div>` : ""}
-    <div class="sframe"><nav class="ssteps" aria-label="Setup steps">${PAGES.map(([key, name]) => `<button type="button" data-do="setup-go" data-step="${key}" ${key === setup.step ? 'aria-current="step"' : ""}>${name}</button>`).join("")}</nav>
+    <div class="sframe ${setup.step === "tablets" ? "one" : ""}">${setup.step === "tablets" ? "" : `<nav class="ssteps" aria-label="Setup steps">${PAGES.map(([key, name]) => `<button type="button" data-do="setup-go" data-step="${key}" ${key === setup.step ? 'aria-current="step"' : ""}>${name}</button>`).join("")}</nav>`}
     <div class="spage"><div><h2 tabindex="-1">${title}</h2>${intro ? `<p class="sintro">${intro}</p>` : ""}</div>${area ? areaPage(context, area) : steps[setup.step](context)}${footer(setup)}</div></div></main></div>`;
 }
 
@@ -430,12 +459,20 @@ async function check(page) {
   page._draw();
 }
 
-const close = (page) => { page._ui.setup = null; page._draw(); };
+/** Away from here: to the part of Settings that was asked for, or back to the page. */
+const close = (page) => { const { leaving } = page._ui.setup ?? {}; page._ui.setup = null; if (leaving === "house") page._do_edit(); else page._draw(); };
+/** Wall tablets and Lookout share one draft, so nothing is lost between them. The house pages have their own. */
+export function toSettings(page, to) {
+  const { setup } = page._ui;
+  if (to !== "house") { if (setup.draft && (to === "tablets") !== (setup.step === "tablets")) show(page, to === "tablets" ? to : "areas"); return; }
+  setup.leaving = "house";
+  if (setup.draft && changed(setup)) focus(page, '[data-do="setup-stay"]'); else close(page);
+}
 
 /** Called as handler.call(page, dataset, event). */
 export const setupActions = {
   async open({ step: at } = {}) {
-    const setup = this._ui.setup = { step: PAGES.some(([key]) => key === at) ? at : "areas", area: null, draft: null, tests: {}, more: false };
+    const setup = this._ui.setup = { step: at === "tablets" || PAGES.some(([key]) => key === at) ? at : "areas", area: null, draft: null, tests: {}, more: false };
     this._draw();
     try {
       await load(this, setup);
@@ -588,15 +625,15 @@ const wipe = (event) => { for (const input of codeInputs(event)) input.value = "
 /* ---------- How it looks ---------- */
 
 export const SETUP_STYLE = `
-.setup{--go:var(--tealink);--on:var(--card);--edge:var(--calm);min-height:100vh;min-height:100dvh;padding:calc(clamp(16px,3vw,32px) + var(--safe-area-inset-top,env(safe-area-inset-top,0px))) clamp(16px,3vw,32px) calc(clamp(16px,3vw,32px) + var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)));font-size:16px;line-height:1.4;container-type:inline-size}
-.setup main{max-width:1160px;margin:0 auto;display:flex;flex-direction:column;gap:24px}
+.setup{--go:var(--tealink);--on:var(--card);--edge:var(--calm);min-height:100vh;min-height:100dvh;padding:calc(14px + var(--safe-area-inset-top,env(safe-area-inset-top,0px))) clamp(12px,1.3vw,16px) calc(16px + var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)));font-size:16px;line-height:1.4;container-type:inline-size}
+.setup main{max-width:1248px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
 .setup .stop{display:flex;align-items:center;justify-content:space-between;gap:16px}.setup h1{font-size:28px;font-weight:700;letter-spacing:-.02em}
 .setup h2{font-size:clamp(28px,4cqw,38px);line-height:1.08;font-weight:700;letter-spacing:-.03em;color:var(--ink);white-space:normal;text-wrap:balance;overflow-wrap:anywhere;outline:0}.setup h3{font-size:20px;font-weight:600}
 .setup .sintro{margin-top:8px;font-size:18px;color:var(--soft);max-width:40em}
-.setup .sframe{display:grid;grid-template-columns:250px minmax(0,1fr);gap:32px;align-items:start}.setup .spage{display:flex;flex-direction:column;gap:16px;min-width:0}
-.setup .ssteps{display:flex;flex-direction:column;gap:4px}.setup .ssteps button{min-height:50px;padding:0 16px;border-radius:14px;font-size:17px;font-weight:600;color:var(--soft)}.setup .ssteps button[aria-current]{background:var(--seg);color:var(--ink)}
-.setup .scard{background:var(--card);border-radius:22px;padding:4px clamp(16px,2cqw,24px)}.setup .sempty{padding:28px;display:flex;flex-direction:column;align-items:flex-start;gap:16px}.setup .sempty b{font-size:22px}.setup .sempty p{color:var(--soft);max-width:36em}
-.setup .sfield{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:10px 28px;align-items:start;padding:20px 0;border-bottom:1px solid var(--line)}.setup .sfield:last-child{border-bottom:0}.setup .sfield>div{min-width:0}.setup .sfield>div:first-child>b{font-size:18px;font-weight:700}.setup .sfield>div:first-child>p{margin-top:3px;font-size:15px;color:var(--soft)}
+.setup .sframe{display:grid;grid-template-columns:230px minmax(0,1fr);gap:16px;align-items:start}.setup .spage{display:flex;flex-direction:column;gap:12px;min-width:0}
+.setup .sframe.one{grid-template-columns:minmax(0,1fr)}.setup .stitle{padding:18px 0 4px}.setup .schip>:first-child:last-child{padding-right:14px}.setup .ssteps{display:flex;flex-direction:column;gap:4px}.setup .ssteps button{min-height:50px;padding:0 16px;border-radius:14px;font-size:17px;font-weight:600;color:var(--soft)}.setup .ssteps button[aria-current]{background:var(--seg);color:var(--ink)}
+.setup .scard{background:var(--card);border-radius:20px;padding:2px clamp(14px,1.5cqw,18px)}.setup .sempty{padding:28px;display:flex;flex-direction:column;align-items:flex-start;gap:16px}.setup .sempty b{font-size:22px}.setup .sempty p{color:var(--soft);max-width:36em}
+.setup .sfield{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:10px 20px;align-items:start;padding:14px 0;border-bottom:1px solid var(--line)}.setup .sfield:last-child{border-bottom:0}.setup .sfield>div{min-width:0}.setup .sfield>div:first-child>b{font-size:18px;font-weight:700}.setup .sfield>div:first-child>p{margin-top:3px;font-size:15px;color:var(--soft)}
 .setup b{font-weight:700}.setup small{display:block;font-size:15px;font-weight:400;color:var(--soft)}
 .setup .sopts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.setup .sgap{margin-top:12px}
 .setup .sbtn{min-height:46px;padding:6px 16px;border:2px solid var(--edge);border-radius:13px;font-weight:600;color:var(--ink);background:transparent;text-align:center}.setup .sbtn:disabled{opacity:.6}

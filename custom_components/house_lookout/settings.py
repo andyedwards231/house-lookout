@@ -52,6 +52,7 @@ type Settings = dict[str, Any]
 STEPS = ("seen", "first", "second", "entry", "break_in", "over")
 PRESETS = {"relaxed": (60, 240), "balanced": (30, 120), "strict": (15, 60)}
 AREA_USES = ("people", "movement", "opens", "cameras", "lights", "room_lights", "location")
+TABLET_USES = ("screen", "battery", "charger", "wake", "show")
 # Which kinds of entity each choice may use.
 SENSORS = ("binary_sensor",)
 OPENS = ("binary_sensor", "lock", "cover")
@@ -59,6 +60,8 @@ LIGHTS = ("light", "switch")
 SIRENS = ("siren", "switch", "media_player")
 SPEAKERS = ("media_player", "assist_satellite", "notify")
 PEOPLE = ("person", "device_tracker")
+# What can bring a camera up on a wall tablet. A doorbell may be any of these.
+SHOWS = ("binary_sensor", "event", "input_boolean")
 FOLLOW = (
     "input_boolean",
     "binary_sensor",
@@ -76,6 +79,7 @@ _USABLE = (
     *PEOPLE,
     *FOLLOW,
     "camera",
+    "event",
     "tts",
     "ai_task",
     "script",
@@ -233,9 +237,26 @@ _SHAPE = {
             vol.Required("name"): _name,
             vol.Required("user_id"): _ID,
             _opt("screen", None): _maybe(_ref(LIGHTS)),
+            _opt("wake", list): _refs(SENSORS),
+            _opt("screen_off", 0): _one_of(0, 1, 2, 5, 10, 30),
             _opt("battery", None): _maybe(_ref(("sensor",))),
+            _opt("warn", 20): _one_of(0, 10, 15, 20, 30),
+            _opt("charger", None): _maybe(_ref(("switch",))),
+            _opt("charge_from", 20): _whole(10, 80),
+            _opt("charge_to", 85): _whole(30, 100),
         },
         20,
+        _unique("id"),
+    ),
+    _opt("shows", list): _many(
+        {
+            vol.Required("id"): _KEY,
+            _opt("name", ""): _text(60),
+            vol.Required("when"): _ref(SHOWS),
+            vol.Required("camera"): _ref(("camera",)),
+            _opt("seconds", 30): _one_of(15, 30, 60, 120),
+        },
+        10,
         _unique("id"),
     ),
     _opt("tablet_return", 120): _one_of(0, 15, 30, 60, 120, 300, 600),
@@ -278,6 +299,7 @@ _WORDS = {
     "upstairs": "upstairs",
     "practice": "practice",
     "tablets": "tablets",
+    "shows": "cameras that come up",
     "tablet_return": "going back to the first page",
     "tablet_night": "tablets at night",
     "history_days": "days of history",
@@ -332,6 +354,11 @@ def _checked(schema: vol.Schema, value: Any) -> Settings:
     tablets = settings["tablet_night"]
     if tablets["how"] == "time" and tablets["from"] == tablets["to"]:
         raise SettingsError("Tablets can’t start and stop showing Lookout at the same time.")
+    for tablet in settings["tablets"]:
+        if tablet["charger"] and tablet["charge_to"] - tablet["charge_from"] < 10:
+            raise SettingsError(
+                f"{tablet['name']}: charging must stop at least 10% above its start."
+            )
     return settings
 
 
@@ -387,9 +414,14 @@ def links(settings: Settings) -> Iterator[Link]:
     for ref in settings["upstairs"]:
         yield Link("upstairs", None, ref)
     for tablet in settings["tablets"]:
-        for use in ("screen", "battery"):
+        for use in ("screen", "battery", "charger"):
             if tablet[use]:
                 yield Link(use, None, tablet[use])
+        for ref in tablet["wake"]:
+            yield Link("wake", None, ref)
+    for show in settings["shows"]:
+        yield Link("show", None, show["when"])
+        yield Link("show", None, show["camera"])
     for use, ref in (
         ("voice", settings["voice"]),
         ("follow", settings["night_on"]["follow"]),
@@ -1018,9 +1050,12 @@ def setup_checks(
         ref = settings["ai"]["ref"]
         problems = offline("ai", [ref]) if ref else [("ai", "No AI has been chosen.")]
         add("AI", "strict", problems, "Ready to help.")
-    others = [link.ref for link in links(settings) if link.use in ("script", "screen", "battery")]
-    if others:
-        add("Scripts and tablets", None, offline(None, others), fine)
+    for name, step, field, uses in (
+        ("Scripts", "sound", "scripts", ("script",)),
+        ("Wall tablets", "tablets", "tablets", TABLET_USES),
+    ):
+        if refs := [link.ref for link in links(settings) if link.use in uses]:
+            add(name, step, offline(field, refs), fine)
     return checks
 
 

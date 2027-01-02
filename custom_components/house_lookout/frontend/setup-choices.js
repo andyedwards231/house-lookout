@@ -13,6 +13,8 @@ const always = () => true;
 const domain = (each) => each.domain ?? domainOf(each.entity_id);
 const sensesMovement = (each) => MOVES.includes(each.device_class) && !NOT_PEOPLE.test(words(each));
 
+const DOORBELL = (each) => each.device_class === "doorbell" || says(/door ?bell.*(visitor|ring|press|button)|visitor|(ring|press|button).*door ?bell/i)(each);
+
 /** For each kind of question: what could ever be used, and what is worth offering first. */
 const OFFERS = {
   people: [["binary_sensor"], (each) => PERSON.test(words(each)) && (!each.device_class || MOVES.includes(each.device_class))],
@@ -30,6 +32,10 @@ const OFFERS = {
   follow: [["input_boolean", "switch", "binary_sensor", "schedule", "input_select", "select"], (each) => ["input_boolean", "schedule", "input_select"].includes(domain(each)) || says(/\b(night|bed ?time|bed|sleep(ing)?)\b/i)(each)],
   screen: [["switch"], says(/screen(?! ?saver)|display/i)],
   battery: [["sensor"], (each) => each.device_class === "battery"],
+  wake: [["binary_sensor"], sensesMovement],
+  charger: [["switch"], says(/charg/i)],
+  show_when: [["binary_sensor", "event", "input_boolean"], (each) => DOORBELL(each)],
+  show_camera: [["camera"], always],
   ai: [["ai_task"], always],
   scripts: [["script"], always],
 };
@@ -47,7 +53,7 @@ const ASKS = { front: OUTSIDE, private: OUTSIDE, car: ["opens", "location", ...O
 export const asks = (area, question) => Boolean(ASKS[area.kind]?.includes(question));
 
 export const PRESETS = { relaxed: [60, 240], balanced: [30, 120], strict: [15, 60] };
-export const STEPS = { siren_minutes: [1, 10, 1], entry_seconds: [15, 120, 15], first: [15, 300, 15], second: [30, 600, 30], volume: [10, 100, 10], days: [1, 60, 1], history_days: [1, 60, 1] };
+export const STEPS = { siren_minutes: [1, 10, 1], entry_seconds: [15, 120, 15], first: [15, 300, 15], second: [30, 600, 30], volume: [10, 100, 10], charge_from: [10, 80, 5], charge_to: [30, 100, 5], days: [1, 60, 1], history_days: [1, 60, 1] };
 
 export const newArea = () => ({ id: newId(), name: "", kind: "", when: "both", people: [], movement: [], opens: [], cameras: [], lights: [], room_lights: [], location: [], times: null, hand_siren: false, sirens: [] });
 const untouched = (area) => JSON.stringify({ ...area, id: "" }) === JSON.stringify({ ...newArea(), id: "" });
@@ -146,13 +152,14 @@ export function pick(draft, options, { path, kind, at }, value) {
   if (kind === "phones") item = value;
   else if (kind === "users") {
     const user = options.users.find((each) => each.id === value);
-    item = old ? { ...old, user_id: value } : { id: newId(), name: user?.name ?? "", user_id: value, screen: null, battery: null };
+    item = old ? { ...old, user_id: value } : { id: newId(), name: user?.name ?? "", user_id: value, screen: null, wake: [], screen_off: 0, battery: null, warn: 20, charger: null, charge_from: 20, charge_to: 85 };
   } else {
     const found = listed(options).find((each) => each.entity_id === value);
     const ref = { id: found?.id ?? null, entity_id: value };
     if (kind === "sirens") item = old ? { ...old, ref, sound: domainOf(value) === "media_player" ? old.sound : null } : { id: newId(), ref, volume: 80, sound: null };
     else if (kind === "speakers") item = old ? { ...old, ref } : { ref, volume: 40 };
     else if (kind === "household") item = { id: newId(), name: found?.name ?? humanise(value), refs: [ref] };
+    else if (kind === "show_when" && path === "shows") item = { id: newId(), name: found && DOORBELL(found) ? "Someone’s at the door" : found?.name ?? "", when: ref, camera: null, seconds: 30 };
     else item = ref;
   }
   if (!Array.isArray(list)) put(draft, path, item);
@@ -204,7 +211,7 @@ export function tidy(settings) {
     return kept;
   });
   draft.sirens = sounds(draft.sirens);
-  for (const each of [...draft.people, ...draft.tablets]) each.name = trim(each.name);
+  for (const each of [...draft.people, ...draft.tablets, ...draft.shows]) each.name = trim(each.name);
   if (!needsVoice(draft)) draft.voice = null;
   draft.wording = Object.fromEntries(Object.entries(draft.wording).map(([key, text]) => [key, trim(text)]).filter(([, text]) => text));
   return draft;
@@ -223,9 +230,15 @@ export function unfinished(draft) {
   if (draft.night_on.how === "follow" && !draft.night_on.follow_state) return { step: "modes", field: "night_on", text: "Choose which setting turns Night on." };
   if (draft.night_on.how === "time" && !(draft.night_on.from && draft.night_on.to)) return { step: "modes", field: "night_on", text: "Choose both times for Night." };
   if (draft.night_on.how === "time" && draft.night_on.from === draft.night_on.to) return { step: "modes", field: "night_on", text: "Night has to start and end at different times." };
-  for (const tablet of draft.tablets) if (!tablet.name) return { step: "modes", field: "tablets", more: true, text: "Give each wall tablet a name." };
+  for (const tablet of draft.tablets) {
+    const where = { step: "tablets", field: `tablets/${tablet.id}` };
+    if (!tablet.name) return { ...where, text: "Give each wall tablet a name." };
+    if (tablet.charger && !tablet.battery) return { ...where, text: `Choose the battery of ${tablet.name}, so Lookout knows when to charge it.` };
+    if (tablet.charger && tablet.charge_to - tablet.charge_from < 10) return { ...where, text: `Charging ${tablet.name} has to stop at least 10% above where it starts.` };
+  }
+  for (const show of draft.shows) if (!show.when || !show.camera) return { step: "tablets", field: `shows/${show.id}`, text: show.camera ? "Choose what brings the camera up." : "Choose which camera to show." };
   const { how, from, to } = draft.tablet_night;
-  if (draft.tablets.length && how === "time" && (!from || !to || from === to)) return { step: "modes", field: "tablet_night", more: true, text: "Choose two different times for showing Lookout on wall tablets." };
+  if (draft.tablets.length && how === "time" && (!from || !to || from === to)) return { step: "tablets", field: "tablet_night", text: "Choose two different times for showing Lookout on wall tablets." };
   if (draft.ai.on && !draft.ai.ref) return { step: "strict", field: "ai", text: "Choose which AI service checks pictures, or turn it off." };
   return null;
 }
@@ -233,7 +246,7 @@ export function unfinished(draft) {
 /* ---------- From a check to the answer ---------- */
 
 const PLACES = [
-  [/\bpractice\b/i, "strict", "practice"], [/\bAI\b/, "strict", "ai"], [/\bvoice\b/i, "sound", "voice"], [/\btablet/i, "modes", "tablets", true], [/\bcode\b/i, "modes", "code"],
+  [/\bpractice\b/i, "strict", "practice"], [/\bAI\b/, "strict", "ai"], [/\bvoice\b/i, "sound", "voice"], [/\btablet/i, "tablets", "tablets"], [/\bcode\b/i, "modes", "code"],
   [/\b(backup|neighbour)/i, "sound", "backup", true], [/\bscript/i, "sound", "scripts", true], [/\bsirens?\b/i, "sound", "sirens"], [/\bspeakers?\b/i, "sound", "night_speakers"],
   [/\bphones?\b/i, "sound", "night_phones"], [/upstairs|out of bed/i, "modes", "upstairs"], [/\bnight\b.*\b(turn|time|follow)/i, "modes", "night_on"], [/\b(people|person|locat|lives)/i, "modes", "people"], [/\bareas?\b/i, "areas", null],
 ];

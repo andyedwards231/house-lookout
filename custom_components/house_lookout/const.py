@@ -25,6 +25,8 @@ SLOTS: dict[str, tuple[str, ...]] = {
     "rates_tomorrow": ("event", "sensor"),
     "cost_electricity": ("sensor",),
     "cost_gas": ("sensor",),
+    "use_electricity": ("sensor",),
+    "use_gas": ("sensor",),
     "water_meter": ("sensor",),
     "water_flow": ("sensor",),
     "water_problem": ("binary_sensor",),

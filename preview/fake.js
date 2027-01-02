@@ -34,6 +34,9 @@ export function makeStates(now) {
   add("sensor.forecast", 13.65, { friendly_name: "Indoor forecast", forecast: Array.from({ length: 289 }, (_, i) => ({ datetime: iso(now + i * 300_000), temperature: Math.max(13.65, 14.3 - i * 0.0039), outdoor_temperature: Number((11 - 1.7 * Math.sin(i / 60) - i / 200).toFixed(2)), target_temperature: 13.5, heating_demand_percent: (i >= 130 && i < 148) || i >= 245 ? 30 : 0 })) });
   add("sensor.electricity_cost", 0.77, { unit_of_measurement: "GBP", friendly_name: "Electricity cost" });
   add("sensor.gas_cost", 0.29, { unit_of_measurement: "GBP", friendly_name: "Gas cost" });
+  add("sensor.electricity_used", 1.9, { unit_of_measurement: "kWh", device_class: "energy", friendly_name: "Electricity used today" });
+  add("sensor.gas_used", 3200, { unit_of_measurement: "Wh", device_class: "energy", friendly_name: "Gas used today" });
+  add("sensor.car_charger_power", 0, { unit_of_measurement: "kW", device_class: "power", friendly_name: "Car charger power" }); power("sensor.cabin_heater_power", 0); power("sensor.desk_power", 84);
   add("sensor.meter", 84.36, { unit_of_measurement: "m³", friendly_name: "Water meter" });
   add("sensor.flow", 0, { unit_of_measurement: "m³/h", friendly_name: "Water flow" });
   add("binary_sensor.meter_problem", "off", { friendly_name: "Water meter problem" });
@@ -95,7 +98,7 @@ export const makeLayout = (people) => ({
   theme: "home_assistant", sections: ["status", "household", "rooms", "forecast", "energy", "water", "cars"].map((key) => ({ key, visible: true })),
   slots: Object.fromEntries(Object.entries({
     weather: "weather.home", mode: "input_select.home_mode", rate: "sensor.rate", demand: "sensor.demand", climate: "climate.hall", heating_status: "sensor.heating_status", parcel: "sensor.parcel", parcel_alert: "input_boolean.parcel", parcel_tap: "input_boolean.parcel",
-    bin: "sensor.bin", bin_when: "sensor.bin_days", bin_alert: "binary_sensor.bin_soon", forecast: "sensor.forecast", rates_today: "event.today", rates_tomorrow: "event.tomorrow", cost_electricity: "sensor.electricity_cost", cost_gas: "sensor.gas_cost",
+    bin: "sensor.bin", bin_when: "sensor.bin_days", bin_alert: "binary_sensor.bin_soon", forecast: "sensor.forecast", rates_today: "event.today", rates_tomorrow: "event.tomorrow", cost_electricity: "sensor.electricity_cost", cost_gas: "sensor.gas_cost", use_electricity: "sensor.electricity_used", use_gas: "sensor.gas_used",
     water_meter: "sensor.meter", water_flow: "sensor.flow", water_problem: "binary_sensor.meter_problem", water_time: "sensor.meter_time", water_camera: "camera.meter",
   }).map(([key, id]) => [key, ref(id)])),
   household: "tiles", limits: { high: 800, very_high: 1200 },
@@ -112,26 +115,66 @@ export const makeLayout = (people) => ({
     room("Workshop", "workshop", "sensor.workshop_temperature", "sensor.workshop_humidity", [control("Light Bars", "light.workshop_bars", { style: "slider" }), control("Floor Lamp", "switch.floor_lamp", { light: true }), control("Bench Power", "switch.bench", { details: [["sensor.bench_power"]] }), control("Saw Power", "switch.saw", { details: [["sensor.saw_power"]] }), control("Heater", "climate.workshop_heater", { style: "toggle" }), control("Heater Target", "climate.workshop_heater")]),
     room("Garden", "garden", "sensor.garden_temperature", null, [control("Lights", "light.garden"), control("Sprinkler", "input_boolean.sprinkler")], "sensor.garden_light"),
   ],
-  removed: [],
+  devices: [["car", "Car", "sensor.car_charger_power"], ["cabin", "Cabin heater", "sensor.cabin_heater_power"], ["desk", "Desk", "sensor.desk_power"], ["kitchen", "Kitchen lights", "sensor.kitchen_power"]].map(([id, name, power]) => ({ id, name, power: ref(power) })),
+  water_price: 3.85, removed: [],
 });
+
+/** A cheap night and a dear day, as some tariffs are. */
+export const CHEAP = (time) => { const t = new Date(time); const at = t.getUTCHours() * 60 + t.getUTCMinutes(); return at < 330 || at >= 1410; };
+const NIGHT_CAR = [7, 0, 5, 7, 0, 0, 6, 3, 0, 7, 0, 5, 0, 7];
+
+/** The recorder's own totals, made up so that they agree with each other. The car charges on some nights. */
+function statistics({ start_time, end_time, statistic_ids, period }, { now, states, recorded = 14, two }) {
+  const long = period === "hour" ? HOUR : 300_000;
+  const today = new Date(now).setUTCHours(0, 0, 0, 0);
+  const found = Object.fromEntries(statistic_ids.map((id) => [id, []]));
+  const rateAt = (time) => (two && !CHEAP(time) ? 0.36 : two ? 0.1 : 0.27);
+  for (let start = Math.max(Date.parse(start_time), now - recorded * 24 * HOUR); start + long <= Math.min(end_time ? Date.parse(end_time) : now, now); start += long) {
+    const back = Math.round((today - new Date(start).setUTCHours(0, 0, 0, 0)) / (24 * HOUR));
+    const hour = new Date(start).getUTCHours();
+    const part = long / HOUR;
+    const kw = { "sensor.car_charger_power": hour < 5 ? NIGHT_CAR[back] : 0, "sensor.cabin_heater_power": hour >= 8 && hour < 12 && back % 3 ? 0.9 : 0, "sensor.desk_power": hour > 8 && hour < 18 ? 0.09 : 0.01, "sensor.kitchen_power": hour > 16 ? 0.05 : 0 };
+    const rest = hour > 6 && hour < 23 ? 0.42 : 0.17;
+    const used = rest + Object.values(kw).reduce((a, b) => a + b, 0);
+    const gas = [6, 7, 8, 17, 18, 19].includes(hour) ? 4 + (back % 4) : 0;
+    const first = start === new Date(start).setUTCHours(0, 0, 0, 0);
+    const change = { "sensor.electricity_used": used * part, "sensor.electricity_cost": used * part * rateAt(start) + (first ? 0.6 : 0), "sensor.gas_used": gas * part, "sensor.gas_cost": gas * part * 0.07 + (first ? 0.3 : 0), "sensor.meter": hour > 6 && hour < 22 ? 0.022 * part : 0 };
+    const mean = { ...kw, "sensor.demand": used, "sensor.rate": rateAt(start) * 100 };
+    for (const id of statistic_ids) if (states[id]) found[id].push({ start, end: start + long, ...(id in change ? { change: change[id] } : { mean: mean[id] ?? 0 }) });
+  }
+  return found;
+}
 
 const STYLES = { light: ["toggle", "slider"], fan: ["slider", "toggle"], switch: ["toggle"], input_boolean: ["toggle"], climate: ["target", "toggle"], number: ["target"], input_number: ["target"] };
 const SLOT_DOMAINS = { weather: ["weather"], mode: ["input_select", "sensor"], climate: ["climate"], parcel_alert: ["binary_sensor", "input_boolean"], parcel_tap: ["input_boolean"], bin_alert: ["binary_sensor", "input_boolean"], rates_today: ["event", "sensor"], rates_tomorrow: ["event", "sensor"], water_problem: ["binary_sensor"], water_camera: ["camera"] };
 
 /** The parts of Home Assistant the page uses, with a tiny copy of the server's layout rules. */
 export class FakeHome {
-  constructor({ now = Date.now(), family = FAMILY, admin = true, dark = false, missing = false, slow = 400, waterDays = 7, blank = false, locale = {}, config = {} } = {}) {
-    Object.assign(this, { now, admin, slow, waterDays, calls: [], pages: new Set(), subscribers: new Set(), revision: 1 });
+  constructor({ now = Date.now(), family = FAMILY, admin = true, dark = false, missing = false, slow = 400, waterDays = 7, recorded = 14, two = false, blank = false, locale = {}, config = {} } = {}) {
+    Object.assign(this, { now, admin, slow, waterDays, recorded, two, calls: [], pages: new Set(), subscribers: new Set(), revision: 1 });
     this.states = makeStates(now);
     this.layout = makeLayout(addPeople(this.states, family, now));
-    if (blank) this.layout = { ...makeLayout([]), slots: Object.fromEntries(Object.keys(this.layout.slots).map((key) => [key, null])), places: [], cars: [], rooms: [] };
+    if (blank) this.layout = { ...makeLayout([]), slots: Object.fromEntries(Object.keys(this.layout.slots).map((key) => [key, null])), places: [], cars: [], rooms: [], devices: [], water_price: null };
     this.locale = { language: "en-GB", number_format: "language", time_format: "language", first_weekday: "language", ...locale };
     this.config = { time_zone: ZONE, country: "GB", currency: "GBP", latitude: 51.5, longitude: -0.12, unit_system: { length: "km" }, ...config };
+    if (two) this.twoPrices(now);
     if (missing) this.layout.rooms[3].controls.push(control("Bedside Light", "light.gone"));
     this.dark = dark;
     this.connected = true;
     this.connection = { addEventListener() {}, removeEventListener() {}, subscribeMessage: async (send) => { this.subscribers.add(send); setTimeout(() => send(this.view())); return async () => this.subscribers.delete(send); } };
     this.build();
+  }
+  /** A busy night with two prices a day: the car is charging. */
+  twoPrices(now) {
+    const today = new Date(now).setUTCHours(0, 0, 0, 0);
+    const list = (day) => Array.from({ length: 48 }, (_, i) => ({ start: iso(today + day * 24 * HOUR + i * HOUR / 2), end: iso(today + day * 24 * HOUR + (i + 1) * HOUR / 2), value_inc_vat: CHEAP(today + i * HOUR / 2) ? 0.1 : 0.36 }));
+    const set = (id, state, attributes = {}) => { this.states[id] = { ...this.states[id], state: String(state), attributes: { ...this.states[id].attributes, ...attributes } }; };
+    set("event.today", iso(now), { rates: list(0) }); set("event.tomorrow", iso(now), { rates: list(1) });
+    set("sensor.rate", CHEAP(now) ? 10 : 36);
+    const ids = ["sensor.electricity_used", "sensor.electricity_cost", "sensor.gas_used", "sensor.gas_cost"];
+    const rows = statistics({ start_time: iso(today), statistic_ids: ids, period: "5minute" }, this);
+    const total = (id) => rows[id].reduce((sum, row) => sum + row.change, 0);
+    set(ids[0], total(ids[0]).toFixed(3)); set(ids[1], total(ids[1]).toFixed(2), { standing_charge: 0.6 }); set(ids[2], (total(ids[2]) * 1000).toFixed(0)); set(ids[3], total(ids[3]).toFixed(2));
   }
   build() {
     this.hass = {
@@ -160,11 +203,12 @@ export class FakeHome {
   }
   view() {
     const now = (link) => (link && this.states[link.entity_id] ? link.entity_id : null);
-    const { theme, sections, slots, limits, household, places, people, cars, rooms } = this.layout;
+    const { theme, sections, slots, limits, household, places, people, cars, rooms, devices, water_price } = this.layout;
     return { revision: this.revision, version: "preview", problems: this.problems().length, layout: {
       theme, sections, slots: Object.fromEntries(Object.entries(slots).map(([key, link]) => [key, now(link)])), limits, household, places: places.map((place) => ({ zone: now(place.ref), name: place.name })),
       people: people.map((person) => ({ id: person.id, name: person.name, entity: now(person.ref), tracker: now(person.tracker) })).filter((person) => person.entity),
       cars: cars.map((car) => ({ ...car, battery: now(car.battery), range: now(car.range) })).filter((car) => car.battery || car.range),
+      devices: devices.map((each) => ({ id: each.id, name: each.name, power: now(each.power) })).filter((each) => each.power), water_price,
       rooms: rooms.map((each) => ({ id: each.id, name: each.name, temperature: now(each.temperature), humidity: now(each.humidity), light_level: now(each.light_level),
         controls: each.controls.filter((one) => now(one.ref)).map((one) => ({ id: one.id, name: one.name, entity: now(one.ref), style: one.style, light: one.light, details: one.details.filter((d) => now(d.ref)).map((d) => ({ entity: now(d.ref), label: d.label })) })) })),
     } };
@@ -186,6 +230,10 @@ export class FakeHome {
         if (evening < this.now && day >= 7 - this.waterDays) rows.push({ s: total.toFixed(3), lu: evening / 1000 });
       }
       return { [message.entity_ids[0]]: rows };
+    }
+    if (message.type === "recorder/statistics_during_period") {
+      if (this.forgetful) throw { code: "unknown_error", message: "The recorder is busy" };
+      return statistics(message, this);
     }
     if (message.type === "house_lookout/edit") {
       const areas = [["workshop", "Workshop"], ["garden", "Garden"], ["study", "Study"], ["bedroom", "Bedroom"], ["sun_room", "Sun Room"], ["hallway", "Hallway"], ["kitchen", "Kitchen"], ["living_room", "Living Room"], ["laundry", "Laundry"]];

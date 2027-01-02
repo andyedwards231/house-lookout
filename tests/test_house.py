@@ -75,6 +75,11 @@ def full_layout(house):
             {"key": key, "visible": index % 2 == 0} for index, key in enumerate(reversed(SECTIONS))
         ],
         "limits": {"high": 900, "very_high": 2500},
+        "water_price": 3.85,
+        "devices": [
+            {"id": f"device-{each}", "name": f"Device {each}", "power": ref(f"sensor.power_{each}")}
+            for each in range(20)
+        ],
         "slots": {key: ref(f"{domains[-1]}.slot_{key}") for key, domains in SLOTS.items()},
         "places": [
             {"id": f"place-{each}", "ref": loose(f"zone.place_{each}"), "name": f"Place {each}"}

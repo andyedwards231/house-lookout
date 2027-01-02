@@ -10,12 +10,13 @@ from homeassistant.util import dt as dt_util
 
 from .engine.types import Kind, Level, Mode, Record, Tell
 from .settings import Startup, answering, ref_key
+from .tablets import battery_level, warn_level
 
 if TYPE_CHECKING:
     from .lookout import Lookout
 
 _JUST_CHANGED = 300  # Night doesn't follow this soon after someone turned Lookout off.
-_LOW, _CHARGED = 20, 50  # Per cent.
+_CHARGED = 30  # Per cent above the warning, before there can be another.
 
 
 def in_window(start: str, end: str, now: float, zone: tzinfo) -> bool:
@@ -217,16 +218,13 @@ class Routine:
         for tablet in tablets:
             entity_id = tablet["battery"] and self._lookout.resolve(tablet["battery"])
             state = self._hass.states.get(entity_id) if entity_id else None
-            try:
-                left = float(state.state) if state else None
-            except ValueError:
-                continue
+            left, low = battery_level(state), warn_level(tablet)
             if left is None:
                 continue
-            if left <= _LOW and tablet["id"] not in told:
+            if low and left <= low and tablet["id"] not in told:
                 told.append(tablet["id"])
                 self._tell("low_battery", name=tablet["name"])
-            elif left >= _CHARGED and tablet["id"] in told:
+            elif left >= low + _CHARGED and tablet["id"] in told:
                 told.remove(tablet["id"])
 
     # ---------- Saying it ----------

@@ -1,13 +1,14 @@
 // House Lookout: the pages, as markup. Everything that comes from an entity goes through esc().
+import { BACK, dayBill, tariff, usingNow, wait, whereItWent } from "./energy.js";
 import {
-  DASH, arrange, atHome, carView, cash, clock, controlView, costView, decimal, degrees, esc, familyClock, forecast, hasAny, homeCount, heatWords, hourMarks, lightsOn, lowBattery,
-  currencyNow, emptyTabs, longDate, nextRate, num, offline, personLine, percent, personTile, priceBars, priceNote, priceSlots, priceText, rateText, readPerson, roomView,
-  short, shownSections, stateOf, statusItems, tapView, useHome, volume, waterStatus, waterWeek, watts, weatherLine,
+  DASH, arrange, atHome, carView, cash, clock, controlView, costView, dayName, decimal, degrees, esc, familyClock, forecast, hasAny, homeCount, heatWords, hourMarks, inMain, lightsOn, lowBattery,
+  emptyTabs, longDate, meterDays, money, num, offline, personLine, percent, personTile, priceBars, priceSlots, priceText, rateText, readPerson, roomView,
+  short, shownSections, startOfDay, stateOf, statusItems, tapView, useHome, volume, waterStatus, waterWeek, watts, weatherLine, weekdayName,
 } from "./logic.js";
 
 const PATHS = {
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>', edit: '<path d="M4 20h4L19 9l-4-4L4 16v4ZM13 7l4 4"/>', plus: '<path d="M12 5v14M5 12h14"/>',
-  up: '<path d="m6 15 6-6 6 6"/>', down: '<path d="m6 9 6 6 6-6"/>', close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  up: '<path d="m6 15 6-6 6 6"/>', down: '<path d="m6 9 6 6 6-6"/>', left: '<path d="m15 6-6 6 6 6"/>', right: '<path d="m9 6 6 6-6 6"/>', close: '<path d="M6 6l12 12M18 6 6 18"/>',
   home: '<path d="m3 11 9-8 9 8M5 10v10h5v-6h4v6h5V10"/>', rooms: '<path d="M4 20V4h10v16M14 8h6v12M2 20h20M10 12v.01"/>',
   energy: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>', map: '<path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.4"/>',
   lookout: '<path d="M12 3 5 6v5c0 4.600 2.900 8.300 7 10 4.100-1.700 7-5.400 7-10V6l-7-3Z"/>',
@@ -28,9 +29,12 @@ export function top(context) {
     <div class="clock" role="timer" aria-label="Time">${clock(now, zone).replace(/(?<=\d)[^\d:.]+$/, (half) => `<small>${half}</small>`)}</div>
     <div class="today"><div class="date">${longDate(now, zone)}</div>${mode ? `<div class="q">${mode}</div>` : layout?.slots.weather ? `<div class="q">${esc(weatherLine(stateOf(hass, layout.slots.weather)))}</div>` : ""}</div>
     <nav class="seg" aria-label="Pages">${shownTabs(context).map(([key, name]) => `<button data-do="tab" data-value="${key}" aria-pressed="${key === ui.tab}">${icon(key)}<span>${name}</span></button>`).join("")}</nav>
-    ${admin && layout ? `<button class="round" data-do="edit" aria-label="Edit the house pages${ui.problems ? `, ${ui.problems} to fix` : ""}">${icon("edit")}${ui.problems ? '<i class="badge"></i>' : ""}</button>` : ""}
+    ${admin && layout ? `<button class="round" data-do="edit" aria-label="Settings${ui.problems ? `, ${ui.problems} to fix` : ""}">${icon("edit")}${ui.problems ? '<i class="badge"></i>' : ""}</button>` : ""}
   </header>`;
 }
+
+/** The three parts of Settings, at the top of each. */
+export const settingsTabs = (now, layout = true) => `<nav class="sets" aria-label="Settings">${[["house", "House pages"], ["tablets", "Wall tablets"], ["lookout", "Lookout"]].filter(([key]) => key !== "house" || layout).map(([key, name]) => `<button type="button" data-do="settings" data-value="${key}" ${key === now ? 'aria-current="page"' : ""}>${name}</button>`).join("")}</nav>`;
 
 /* ---------- Household ---------- */
 
@@ -50,7 +54,7 @@ export const everyone = ({ hass, layout, now }) => layout.people.map((person) =>
 /** One person, always in the same spot. The colour says whether they're home or driving. */
 function tile(person, { layout, ui, now, zone }) {
   const [first, second] = personTile(person, now, zone);
-  const look = person.kind === "driving" ? "drives" : atHome(person, layout.places) ? "in" : ["stale", "missing"].includes(person.kind) ? "lost" : "";
+  const look = person.kind === "driving" ? "drives" : atHome(person, layout.places) ? "in" : ["stale", "missing"].includes(person.kind) ? "unsure" : "";
   const charge = lowBattery(person) ? `<em class="low">${person.battery}%</em>` : person.charging ? `<em>${BOLT}</em>` : "";
   return `<li class="${look}" title="${esc(`${person.name}, ${personLine(person, now, zone)}`)}"><span class="pic">${avatar(person, ui, false)}${charge}</span><div><b>${esc(person.name)}</b><p><span>${esc(first)}</span>${second ? `<span>${esc(second)}</span>` : ""}</p></div></li>`;
 }
@@ -263,46 +267,105 @@ function roomsPage(context) {
     return `<button class="${each === room ? "sel" : ""}" aria-pressed="${each === room}" data-do="room" data-value="${esc(each.id)}"><span>${esc(each.name)}</span><small>${item.hasSensor ? degrees(item.temperature) : ""}</small></button>`;
   }).join("")}</div><button class="act dark" data-do="lights_off" ${lights && ui.connected && !ui.lightsBusy ? "" : "disabled"}>${ui.lightsBusy ? "Turning off…" : "All lights off"}</button></div>
   <section class="card room"><div class="row end"><div><h2>${esc(room.name)}</h2><div class="huge">${degrees(view.temperature)}</div></div><span class="q air">${esc(view.air)}</span></div>
-    <div class="cg ${room.controls.length > 6 ? "tight" : ""}">${room.controls.map((each) => control(each, room, context)).join("") || '<p class="q">Nothing to switch in this room.</p>'}</div>
+    <div class="cg ${room.controls.length > 6 ? "tight" : ""}" style="--rows:${Math.max(1, Math.ceil(room.controls.length / 2))}">${room.controls.map((each) => control(each, room, context)).join("") || '<p class="q">Nothing to switch in this room.</p>'}</div>
     ${heated ? `<div class="next"><h2>Heating forecast, next 24 hours</h2>${heating(context, 84).chart}</div>` : ""}</section></div>`;
 }
 
 /* ---------- Energy and water ---------- */
 
-// A usual day's bill in Britain: the end of the scale, then where amber and red begin.
-const GAUGES = [["Electricity", "cost_electricity", 4, 2.2, 3], ["Gas", "cost_gas", 2.5, 1, 2]];
+const TINT = { electricity: "c-elec", gas: "c-gas", water: "c-water", device: "c-dev", rest: "c-rest", standing: "c-stand" };
+const SIDES = { electricity: "Electricity", gas: "Gas", water: "Water" };
+const litres = (value, unit) => (value !== null && unit === "m³" ? `${Math.round(value * 1000)} litres` : volume(value, esc(unit)));
+const amountOf = ({ key, used, unit }) => (key === "water" ? litres(used, unit) : used === null ? "" : `${short(used, 1)} ${esc(unit)}`);
 
-function gauge(name, { value, full }, currency, most, amber, red) {
-  const tone = value === null || value < amber ? "" : value < red ? "amber" : "red";
-  const scale = currency === "GBP" ? `<div class="ga" role="img" aria-label="${name}, ${esc(full)} of a ${cash(most)} scale"><i class="${tone}" style="width:${Math.max(0, Math.min(100, ((value ?? 0) / most) * 100)).toFixed(1)}%"></i><u style="left:${(amber / most) * 100}%"></u><u style="left:${(red / most) * 100}%"></u></div><div class="row q ends"><span>${cash(0, 0)}</span><span>${cash(most)}</span></div>` : "";
-  return `<div class="gauge"><div class="row"><strong>${name}</strong><span class="big">${esc(full)}</span></div>${scale}</div>`;
+/** The days that can be looked at, today first, each with what it cost. */
+function billsOf(context) {
+  const { layout, ui, now, zone } = context;
+  const today = startOfDay(now, zone);
+  const recorded = ui.days?.[0]?.start === today ? ui.days : [];
+  const days = Array.from({ length: BACK + 1 }, (_, back) => ({ back, start: startOfDay(now, zone, -back), end: startOfDay(now, zone, 1 - back), value: null }));
+  if (layout.slots.water_meter) meterDays(days.slice(0, 7), ui.water, waterStatus(context.hass, layout.slots, now, zone).value, now);
+  return days.map((day) => ({ ...day, record: recorded[day.back], ...dayBill(recorded[day.back], day.back, day.value, context) }));
+}
+
+function weekChart(bills, chosen, { now, zone }) {
+  const costed = bills.some((day) => day.sides.some((side) => side.costed));
+  // With no costs at all, show how much of the first thing was used.
+  const parts = (day) => (costed ? day.sides.filter((side) => side.costed).map((side) => [side.key, side.cost]) : day.sides.slice(0, 1).map((side) => [side.key, side.used]));
+  const whole = (day) => { const known = parts(day).filter(([, value]) => value !== null); return known.length ? known.reduce((sum, [, value]) => sum + value, 0) : null; };
+  const most = Math.max(...bills.map((day) => parts(day).reduce((sum, [, value]) => sum + Math.max(0, value ?? 0), 0)), 0.001);
+  const say = (day) => { const value = whole(day); return value === null ? DASH : costed ? `${cash(value)}${day.missing.length ? "+" : ""}` : day.sides[0].key === "water" && day.sides[0].unit === "m³" ? `${Math.round(value * 1000)} L` : short(value, 1); };
+  return `<div class="wkb" role="group" aria-label="Choose a day">${[...bills].reverse().map((day) => `<button class="${day.missing.length ? "partial" : ""}" data-do="back" data-value="${day.back}" aria-pressed="${day.back === chosen}" aria-label="${dayName(day.start, now, zone)}, ${say(day) === DASH ? "no record" : `${day.missing.length ? "at least " : ""}${say(day).replace("+", "")}`}" title="${esc([dayName(day.start, now, zone), ...day.sides.map((side) => `${SIDES[side.key]} ${[side.costed ? cash(side.cost) : "", side.key === "water" ? (side.used === null ? "" : litres(side.used, side.unit)) : amountOf(side)].filter(Boolean).join(", ") || DASH}`)].join("\n"))}">
+    <b>${say(day)}</b><span class="stk">${parts(day).filter(([, value]) => value > 0).reverse().map(([key, value]) => `<i class="${TINT[key]}" style="height:${((value / most) * 100).toFixed(1)}%"></i>`).join("")}</span><span class="wd">${day.back ? weekdayName(day.start, zone) : "Today"}</span></button>`).join("")}</div>`;
+}
+
+/** One thick bar of where the electricity money went. A name that doesn't fit its part goes underneath. */
+function wentBar(parts, shape) {
+  const width = { phone: 320, mid: 540, "tall-screen": 700 }[String(shape ?? "").split(" ").find((each) => ["phone", "mid", "tall-screen"].includes(each))] ?? 700;
+  const fits = (part) => part.share * width > `${part.name} ${cash(part.cost)}`.length * 8.6 + 24;
+  const small = parts.filter((part) => !fits(part));
+  return `<div class="went">${parts.map((part) => `<div class="${TINT[part.kind]}" style="flex:${part.share.toFixed(4)}" title="${esc(`${part.name}, ${cash(part.cost)}`)}">${fits(part) ? `<span>${esc(part.name)}</span><b>${cash(part.cost)}</b>` : ""}</div>`).join("")}</div>${small.length ? `<div class="legend">${small.map((part) => `<span><i class="${TINT[part.kind]}"></i>${esc(part.name)} <b>${cash(part.cost)}</b></span>`).join("")}</div>` : ""}`;
+}
+
+function billCard(context, prices) {
+  const { layout, ui, now, zone, shape } = context;
+  const bills = billsOf(context);
+  const back = Math.min(ui.back ?? 0, BACK);
+  const bill = bills[back];
+  if (!bill.sides.length) return "";
+  const costed = bill.sides.some((side) => side.costed);
+  const week = bills.slice(back > 6 ? 7 : 0, back > 6 ? 14 : 7);
+  const all = week.every((day) => day.total !== null && !day.missing.length) ? cash(week.reduce((sum, day) => sum + day.total, 0)) : null;
+  const meter = waterStatus(context.hass, layout.slots, now, zone);
+  const nav = (by, sign, words, off) => `<button class="ico" data-do="back" data-value="${back + by}" data-key="back:${by}" aria-label="${words}" ${off ? "disabled" : ""}>${icon(sign)}</button>`;
+  const side = (each) => {
+    const amount = amountOf(each);
+    const warn = each.key === "water" && !back && meter.warn;
+    const note = warn ? `<span class="bad sm">${esc(meter.short)}</span>` : each.costed ? `<span class="q sm">${amount || "&nbsp;"}</span>` : `<span class="q sm">${each.key === "water" && !back && meter.flow > 0 ? "Running now" : back ? "Used" : "So far"}</span>`;
+    return `<div class="side-sum ${TINT[each.key]}"><span class="q sm">${SIDES[each.key]}</span><b class="big">${each.costed ? cash(each.cost) : amount.replace(" litres", " L") || DASH}</b>${note}</div>`;
+  };
+  const electricity = bill.sides.find((each) => each.key === "electricity");
+  const parts = whereItWent(bill.record, electricity?.cost ?? null, context);
+  const cheap = prices.simple && bill.record?.cheap;
+  const saving = cheap ? `<span class="free">${percent(cheap.share * 100)} at the cheap price, saving ${cash(cheap.saved)}</span>` : "";
+  const missing = bill.missing.length ? `<p class="sm bad">Without ${bill.missing.map((key) => SIDES[key].toLowerCase()).join(" or ")}, which has no reading${back ? " for this day" : " yet"}.</p>` : "";
+  const waiting = ui.days === null || ui.days === undefined;
+  return `<section class="card bill"><div class="row"><h2>${costed ? (back ? "Cost for the day" : "Cost so far today") : back ? "Used that day" : "Used so far today"}</h2><div class="which">${nav(1, "left", "The day before", back >= BACK)}<strong aria-live="polite">${dayName(bill.start, now, zone)}</strong>${nav(-1, "right", "The day after", !back)}</div></div>
+    <div class="sums" style="--sides:${bill.sides.length}">${costed ? `<div class="hero">${cash(bill.total)}</div>` : ""}${bill.sides.map(side).join("")}</div>${missing}
+    ${parts.length ? `<div class="row wraps"><h2>Where the electricity went</h2>${saving}</div>${wentBar(parts, shape)}` : saving ? `<div class="row wraps">${saving}</div>` : ""}
+    <div class="row wraps"><h2>${back > 6 ? "The week before" : "Last 7 days"}${all ? `, ${all}` : ""}</h2>${waiting ? '<span class="q sm" role="status">Reading past days…</span>' : costed && bill.sides.filter((each) => each.costed).length > 1 ? `<div class="legend">${bill.sides.filter((each) => each.costed).map(({ key }) => `<span><i class="${TINT[key]}"></i>${SIDES[key]}</span>`).join("")}</div>` : ""}</div>${weekChart(week, back, context)}</section>`;
+}
+
+function usingCard(context, prices, price) {
+  const { hass, layout, ui, admin } = context;
+  if (!layout.slots.demand && !layout.devices?.length) return "";
+  const { total, rows, silent } = usingNow(context);
+  const hour = total !== null && price !== null ? `<span class="q">${money((total / 1000) * price)} an hour</span>` : "";
+  // A lot of power at the cheap price is the car charging as planned, not something to look into.
+  const hot = Boolean(ui.usage?.level) && !prices.cheap;
+  const empty = layout.devices?.length ? "Nothing with a power sensor is on." : admin ? "Add your devices in Settings, House pages, Energy, to see what is using it." : "";
+  return `<section class="card using ${hot ? "heavy" : ""}"><div class="row"><h2>Using now</h2><span class="now-sum"><b>${watts(total)}</b>${hour}</span></div>${rows.length ? `<div class="draws">${rows.map((row) => `<div class="${row.rest ? "unseen" : ""}"><i style="width:${(row.share * 100).toFixed(1)}%"></i><span>${esc(row.name)}</span><b>${watts(row.watts)}</b></div>`).join("")}</div>` : empty ? `<div class="none q">${empty}</div>` : ""}${silent.length ? `<p class="q sm">Not reporting: ${esc(silent.join(", "))}</p>` : ""}</section>`;
+}
+
+function tariffCard(context, prices) {
+  const { hass, layout, now, zone } = context;
+  if (!hasAny(layout, ...PRICES)) return "";
+  const { runs, slots, simple, low, next, cheap } = prices;
+  const when = next && !(simple && next.start <= now) ? `<div class="ahead"><h2>${simple ? "" : "Cheapest, "}${priceText(next.price)} ${simple ? "from" : "at"} ${clock(next.start, zone)}, in</h2><b class="big">${wait(next.start - now)}</b></div>` : !simple && cheap ? `<div class="ahead"><h2>Cheapest now, for</h2><b class="big">${wait(runs[0].end - now)}</b></div>` : "";
+  const end = now + 24 * 3_600_000;
+  const until = runs.at(-1)?.end ?? now;
+  const band = !hasAny(layout, "rates_today", "rates_tomorrow") ? "" : !simple || !runs.length ? priceChart(context, slots) : `<div class="band" role="img" aria-label="${esc(runs.map((run) => `${priceText(run.price)} until ${clock(run.end, zone)}`).join(", "))}">${runs.map((run) => `<i class="${run.price === low && prices.varies ? "low" : ""}" style="flex:${(run.end - run.start) / 60_000}" title="${clock(run.start, zone)} to ${clock(run.end, zone)}, ${priceText(run.price)}"></i>`).join("")}${end - until > 60_000 ? `<span class="q sm" style="flex:${(end - until) / 60_000}">${end - until > 5 * 3_600_000 ? "Later prices aren’t out yet" : ""}</span>` : ""}</div>${hours(hourMarks(now, end, zone))}`;
+  return `<section class="card tariff ${simple ? "" : "many"}"><div class="row"><div><h2>Price now</h2><b class="big">${rate(context, slots)}</b></div>${when}</div>${band}</section>`;
 }
 
 function energyPage(context) {
-  const { hass, layout, now, zone } = context;
+  const { hass, layout, now } = context;
   if (emptyTabs(layout).has("energy")) return nothing(context, "No energy or water readings have been chosen yet.");
-  const slots = pricesFor(context);
-  const next = nextRate(slots, now);
-  const demand = stateOf(hass, layout.slots.demand);
-  const { state, week } = waterOf(context);
-  const lists = hasAny(layout, "rates_today", "rates_tomorrow");
-  const costs = GAUGES.filter(([, key]) => layout.slots[key]);
-  const facts = [
-    hasAny(layout, ...PRICES) && `<div class="lead"><b>${rate(context, slots)}</b>Rate now</div>`,
-    lists && `<div><b>${priceText(next?.price)}</b>${next ? `From ${clock(next.start, zone)}` : "Next rate"}</div>`,
-    layout.slots.demand && `<div><b>${offline(demand) ? DASH : watts(num(demand.state), demand.attributes.unit_of_measurement)}</b>Using now</div>`,
-  ].filter(Boolean);
-  const use = [
-    layout.slots.water_meter && `<div class="lead"><b>${volume(week.today, esc(state.unit))}</b>Today</div><div><b>${volume(week.week, esc(state.unit))}</b>This week</div>`,
-    layout.slots.water_flow && `<div><b>${state.flow === null ? DASH : `${short(state.flow, 3)} ${esc(state.flowUnit)}`}</b>Flow now</div>`,
-  ].filter(Boolean);
-  const cards = [
-    facts.length && `<section class="card"><div class="row end"><div class="kv wide">${facts.join("")}</div><span class="free">${esc(priceNote(slots, now, zone))}</span></div>${lists ? priceChart(context, slots) : ""}</section>`,
-    costs.length && `<section class="card spread"><h2>Cost today</h2>${costs.map(([name, key, ...limits]) => gauge(name, costView(stateOf(hass, layout.slots[key])), currencyNow(), ...limits)).join("")}</section>`,
-    use.length && `<section class="card"><div class="row"><h2>Water, this week</h2><span class="sm ${state.warn ? "bad" : "q"}">${esc(state.long)}</span></div><div class="used"><div class="kv tall">${use.join("")}</div>${layout.slots.water_meter ? weekBars(week, state.unit) : ""}</div></section>`,
-    hasAny(layout, "water_meter", "water_camera") && `<section class="card"><div class="row"><h2>Water meter</h2>${layout.slots.water_meter ? `<strong>${volume(state.value, esc(state.unit))}</strong>` : ""}</div>${layout.slots.water_camera ? camera(context, "") : '<div class="none q">No meter camera chosen</div>'}</section>`,
-  ].filter(Boolean);
-  return `<div class="energy-page" data-cards="${cards.length}">${cards.join("\n    ")}</div>`;
+  const prices = tariff([stateOf(hass, layout.slots.rates_today), stateOf(hass, layout.slots.rates_tomorrow)], now);
+  const live = stateOf(hass, layout.slots.rate);
+  const price = (offline(live) ? null : inMain(num(live.state) ?? NaN, live.attributes.unit_of_measurement)) ?? prices.current?.main ?? null;
+  const cards = [billCard(context, prices), usingCard(context, prices, Number.isNaN(price) ? null : price), tariffCard(context, prices)].filter(Boolean);
+  return `<div class="energy-page" data-cards="${cards.length}">${cards.join("")}</div>`;
 }
 
 /* ---------- Family map ---------- */

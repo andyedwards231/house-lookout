@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
+import { STYLE } from "../custom_components/house_lookout/frontend/style.js";
 import { choose, copy, dropProblem, editView, findEntities, linkArea, move, problemTitle, remove, unnamed } from "../custom_components/house_lookout/frontend/edit.js";
 import { pageView } from "../custom_components/house_lookout/frontend/views.js";
 import { FAMILY, FakeHome, ZONE } from "../preview/fake.js";
@@ -171,4 +172,17 @@ test("the family clock is a choice, and says more about whoever is tapped", asyn
   for (const id of Object.keys(home.states)) home.states[id] = { ...home.states[id], state: "unavailable", attributes: {} };
   home.build();
   assert.ok(!/undefined|NaN|\[object|null/.test(pageView(context(home, { who: "robin" }))));
+});
+
+test("a tile never takes on a style meant for something that floats over the page", () => {
+  const family = FAMILY.map((each) => [...each]);
+  const home = new FakeHome({ now: NOW, family });
+  for (const id of Object.keys(home.states)) if (id.startsWith("device_tracker.") || id.startsWith("person.")) home.states[id] = { ...home.states[id], state: "unavailable", attributes: {} };
+  home.build();
+  const tiles = pageView(context(home)).split('<ul class="people')[1].split("</ul>")[0];
+  const names = new Set([...tiles.matchAll(/class="([^"]*)"/g)].flatMap(([, each]) => each.split(" ")).filter(Boolean));
+  assert.ok(names.has("unsure"));
+  const floating = [...STYLE.matchAll(/(?:^|\})\s*\.([\w-]+)\{position:fixed/g)].map(([, name]) => name);
+  assert.ok(floating.includes("lost"));
+  assert.deepEqual(floating.filter((name) => names.has(name)), []);
 });
