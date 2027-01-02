@@ -1,6 +1,7 @@
 // House Lookout: the page itself. It listens to Home Assistant, redraws when something shown changes, and handles taps.
 import { BACK, UNITS, energyDays, energyIds } from "./energy.js";
 import { HOUR, MINUTE, command, controlView, esc, familyClock, historyPoints, isDark, lightsOn, domainOf, nameOf, safePicture, snap, stateOf, statusItems, steady, tapView, usageLevel, USAGE_WAIT, useHome, watched, startOfDay } from "./logic.js";
+import { changes, readingsOf, shownRoom, trendKey, trendRequests } from "./rooms.js";
 import { FONT, STYLE } from "./style.js";
 import { controlKey, everyone, notices, pageView, shownTabs, top } from "./views.js";
 import { alarmStage, alarmView, announce, asideView, visiting, visitorView } from "./alarm.js";
@@ -78,7 +79,7 @@ export class HouseLookoutPage extends Base {
     super();
     this._ui = {
       tab: "home", room: null, menu: false, connected: true, waiting: "", message: null, problems: 0, badPictures: new Map(),
-      pending: {}, lightsBusy: false, water: null, days: null, back: 0, usage: null, clock: null, who: null, camera: null, map: "loading", editor: null, setup: null,
+      pending: {}, lightsBusy: false, water: null, days: null, back: 0, usage: null, clock: null, spot: null, camera: null, trends: new Map(), point: null, map: "loading", editor: null, setup: null,
     };
     this._layout = null;
     this._watch = new Set();
@@ -150,7 +151,7 @@ export class HouseLookoutPage extends Base {
     document.removeEventListener("visibilitychange", this._seen);
     window.removeEventListener("resize", this._resized);
     window.removeEventListener("location-changed", this._went);
-    for (const timer of [this._slow, this._minute, this._messageTimer, this._usageTimer, this._whoTimer]) clearTimeout(timer);
+    for (const timer of [this._slow, this._minute, this._messageTimer, this._usageTimer, this._pointTimer]) clearTimeout(timer);
     cancelAnimationFrame(this._frame);
     this._frame = null;
     for (const key of Object.keys(this._ui.pending)) this._settle(key);
@@ -174,6 +175,7 @@ export class HouseLookoutPage extends Base {
     [this._body, this._alarm, this._notices, this._spoken] = this._root.children;
     root.addEventListener("click", (event) => this._click(event));
     root.addEventListener("pointerdown", (event) => this._guard.hold(event));
+    for (const name of ["pointerdown", "pointermove"]) root.addEventListener(name, (event) => this._point(event));
     root.addEventListener("contextmenu", (event) => { if (event.target.closest?.("[data-hold]")) event.preventDefault(); });
     root.addEventListener("input", (event) => this._input(event));
     root.addEventListener("change", (event) => this._change(event));
@@ -265,6 +267,34 @@ export class HouseLookoutPage extends Base {
     if (this._shows("water")) this._loadWater();
     if (this._shows("water") && this._ui.tab === "home") this._loadCamera();
     if (this._shows("energy") && this._ui.tab === "energy") this._loadDays();
+    if (this._ui.tab === "rooms" && this._layout?.rooms.length && !this._ui.editor && !this._ui.setup) this._loadTrends();
+  }
+
+  /** The last 24 hours of the room that is open, every five minutes. The newest reading is added as it changes. */
+  async _loadTrends() {
+    const now = Date.now();
+    const kept = this._ui.trends;
+    const due = readingsOf(shownRoom(this._layout, this._ui)).filter((each) => now - (kept.get(trendKey(each))?.asked ?? 0) >= WATER_EVERY);
+    if (!due.length) return;
+    const note = (each, news) => kept.set(trendKey(each), { ...kept.get(trendKey(each)), ...news });
+    for (const each of due) note(each, { asked: now });
+    try {
+      const rows = Object.assign({}, ...await Promise.all(trendRequests(due, now).map((request) => this._hass.callWS(request))));
+      for (const each of due) note(each, { at: now, points: changes(rows[each[1]], each), failed: false });
+    } catch {
+      for (const each of due) note(each, { asked: now - WATER_EVERY + MINUTE, failed: true }); // Keep what there is, and ask again in a minute.
+    }
+    this._draw();
+  }
+
+  /** Touching a chart says what it was at that time, for a few seconds. */
+  _point(event) {
+    const area = event.target.closest?.("[data-trend]");
+    if (!area) { if (this._ui.point) this._set({ point: null }); return; }
+    const { left, width } = area.getBoundingClientRect();
+    clearTimeout(this._pointTimer);
+    this._pointTimer = setTimeout(() => this._set({ point: null }), 4000);
+    this._set({ point: { key: area.dataset.trend, at: (event.clientX - left) / width } });
   }
 
   async _loadWater() {
@@ -469,16 +499,13 @@ export class HouseLookoutPage extends Base {
   /** Which day's costs to show: a number of days ago. */
   _do_back({ value }) { this._set({ back: Math.max(0, Math.min(BACK, Number(value) || 0)) }); this._guard.moved(); }
 
-  _do_who({ value }) {
-    clearTimeout(this._whoTimer);
-    this._whoTimer = setTimeout(() => this._set({ who: null }), 20_000);
-    this._set({ who: this._ui.who === value ? null : value });
-  }
+  /** Open the map where someone is. */
+  _do_person({ value }) { this._do_tab({ value: "map", spot: value }); }
 
-  _do_tab({ value, room }) {
-    if (this._ui.tab === "map" && value !== "map") this._closeMap();
+  _do_tab({ value, room, spot = null }) {
+    if (this._ui.tab === "map" && (value !== "map" || spot !== this._ui.spot)) this._closeMap();
     const scroll = this._ui.tab !== value;
-    this._set({ tab: value, back: 0, ...(room ? { room } : {}) });
+    this._set({ tab: value, back: 0, spot, point: null, ...(room ? { room } : {}) });
     if (value === "map" && !this._map && this._layout) this._openMap();
     this._guard.moved();
     if (scroll) { this._body.querySelector(".room")?.scrollTo(0, 0); window.scrollTo?.(0, 0); }
@@ -627,8 +654,11 @@ export class HouseLookoutPage extends Base {
     const { editor } = this._ui;
     if (!editor?.draft) return;
     if (target.dataset.amount) {
-      const value = amount(target.value);
-      if (value !== undefined) editor.draft[target.dataset.amount] = value;
+      const value = amount(target.value, target.dataset.any !== undefined);
+      if (value !== undefined) {
+        const [key, part] = target.dataset.amount.split("/");
+        if (part) editor.draft[key][part] = value; else editor.draft[key] = value;
+      }
       this._touch();
       if (value === undefined) { editor.problem = "Type the price as a number, such as 3.85."; this._draw(); }
       return;
@@ -657,7 +687,7 @@ export class HouseLookoutPage extends Base {
 
   _located() {
     const has = (id) => Number.isFinite(stateOf(this._hass, id)?.attributes?.latitude);
-    return everyone(this._context()).map((person) => ({ entity: [person.entity, person.tracker].find(has), name: person.name })).filter((each) => each.entity);
+    return everyone(this._context()).map((person) => ({ id: person.id, entity: [person.entity, person.tracker].find(has), name: person.name })).filter((each) => each.entity);
   }
 
   async _openMap() {
@@ -666,10 +696,15 @@ export class HouseLookoutPage extends Base {
     const attempt = this._mapTry = {};
     this._mapPeople = JSON.stringify(people);
     this._set({ map: "loading" });
+    const { spot } = this._ui;
+    const found = people.some(({ id }) => id === spot);
+    if (spot && !found) this._say(`${everyone(this._context()).find(({ id }) => id === spot)?.name ?? "This person"} isn’t sharing a location, so the map shows everyone else.`);
+    // Everyone is on the map, but it only keeps the chosen person in view.
+    const entities = people.map(({ id, entity, name }) => ({ entity, name, ...(found && id !== spot ? { focus: false } : {}) }));
     try {
       const helpers = await within(cardHelpers(), 15_000);
       if (this._mapTry !== attempt) return;
-      const card = helpers.createCardElement({ type: "map", entities: people, auto_fit: true, theme_mode: this._root.classList.contains("night") ? "dark" : "light" });
+      const card = helpers.createCardElement({ type: "map", entities, auto_fit: true, ...(found ? { default_zoom: 16 } : {}), theme_mode: this._root.classList.contains("night") ? "dark" : "light" });
       card.hass = this._hass;
       card.layout = "grid"; // Fill the space instead of keeping a shape.
       this._paint();

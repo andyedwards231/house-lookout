@@ -102,6 +102,21 @@ def _limits(value: Any) -> dict[str, int]:
     return dict(value)
 
 
+_NO_RATES = {"low": None, "high": None}
+
+
+def _rate_limits(value: Any) -> dict[str, float | None]:
+    """Where the electricity rate turns green and red, in the units it's shown in."""
+    if not isinstance(value, dict) or set(value) != {"low", "high"}:
+        raise vol.Invalid("the rate limits aren't complete")
+    for each in value.values():
+        if each is not None and (type(each) not in (int, float) or not abs(each) <= 100_000):
+            raise vol.Invalid("a rate limit isn't a sensible number")
+    if None not in value.values() and value["high"] < value["low"]:
+        raise vol.Invalid("the rate would be low and high at once")
+    return dict(value)
+
+
 def _price(value: Any) -> float | None:
     """The price of a cubic metre of water, or nothing."""
     if value is None:
@@ -226,6 +241,7 @@ SCHEMA = vol.Schema(
             _unique("id"),
         ),
         vol.Optional("water_price", default=None): _price,
+        vol.Optional("rate_limits", default=lambda: dict(_NO_RATES)): _rate_limits,
         vol.Required("rooms"): _many(_ROOM, 30, _unique("id")),
         # Things a person took off the panel. They never come back by themselves.
         vol.Optional("removed", default=list): _many(_ANY_REF, 1000),
@@ -253,7 +269,7 @@ def upgrade_layout(value: Any) -> Any:
     layout: Layout = {"theme": THEMES[0], "household": HOUSEHOLD[0]}
     layout |= {"slots": {}, "limits": dict(LIMITS)}
     layout |= {"places": [], "people": [], "cars": [], "rooms": []}
-    layout |= {"devices": [], "water_price": None}
+    layout |= {"devices": [], "water_price": None, "rate_limits": dict(_NO_RATES)}
     layout |= {key: item for key, item in value.items() if key in (*layout, "sections", "removed")}
     seen = [
         section
@@ -494,6 +510,7 @@ def resolve_layout(hass: HomeAssistant, layout: Layout) -> dict[str, Any]:
             if (power := now(device["power"]))
         ],
         "water_price": layout["water_price"],
+        "rate_limits": layout["rate_limits"],
         "rooms": [
             {
                 "id": room["id"],

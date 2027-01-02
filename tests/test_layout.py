@@ -259,6 +259,11 @@ BAD = {
     "limit not a number": _spoil(("limits", "high"), "800"),
     "limit a truth": _spoil(("limits", "high"), True),
     "limit missing": lambda layout: layout["limits"].pop("high"),
+    "rate green above where it is red": _spoil(("rate_limits",), {"low": 30, "high": 10}),
+    "rate limit not a number": _spoil(("rate_limits", "low"), "7"),
+    "rate limit a truth": _spoil(("rate_limits", "high"), True),
+    "rate limit without end": _spoil(("rate_limits", "high"), float("inf")),
+    "rate limit missing": lambda layout: layout["rate_limits"].pop("low"),
     "water price of nothing": _spoil(("water_price",), 0),
     "water price not a number": _spoil(("water_price",), "3.85"),
     "water price a truth": _spoil(("water_price",), True),
@@ -325,7 +330,7 @@ async def test_older_file_is_upgraded(hass, house, hass_storage):
     old["rooms"][0]["name"] = "Kept"
     del old["theme"]
     del old["limits"]
-    del old["devices"], old["water_price"], old["slots"]["use_gas"]
+    del old["devices"], old["water_price"], old["rate_limits"], old["slots"]["use_gas"]
     del old["household"]
     old["sections"] = [{"key": "cars", "visible": False}, {"key": "gone", "visible": True}]
     old["slots"] = {"retired": {"id": None, "entity_id": "sensor.x"}}
@@ -338,6 +343,7 @@ async def test_older_file_is_upgraded(hass, house, hass_storage):
     assert set(layout["slots"]) == set(SLOTS) and layout["theme"] == "home_assistant"
     assert layout["limits"] == {"high": 800, "very_high": 1200}
     assert layout["devices"] == [] and layout["water_price"] is None
+    assert layout["rate_limits"] == {"low": None, "high": None}
     assert layout["slots"]["use_gas"] is None
     assert layout["household"] == "tiles"
 
@@ -375,10 +381,12 @@ async def test_devices_follow_a_rename_and_are_missed(hass, house):
         {"id": "plug", "name": "Plug", "power": {"id": None, "entity_id": plug.entity_id}}
     ]
     layout["water_price"] = 3.85
+    layout["rate_limits"] = {"low": -1.5, "high": None}
     await house.panel.async_save(house.panel.revision, layout)
     shown = house.panel.view(True)["layout"]
     assert shown["devices"] == [{"id": "plug", "name": "Plug", "power": "sensor.plug_power"}]
     assert shown["water_price"] == 3.85
+    assert shown["rate_limits"] == {"low": -1.5, "high": None}
     registry = er.async_get(hass)
     registry.async_update_entity(plug.entity_id, new_entity_id="sensor.socket_power")
     await settle(hass)

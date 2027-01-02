@@ -74,6 +74,8 @@ export function useHome(hass, layout) {
 }
 
 export const currencyNow = () => home.currency;
+/** What prices are typed and shown in, such as p. */
+export const priceUnit = () => home.minor?.trim() ?? home.currency;
 
 /** A number with a proper minus sign and the reader's decimal point. "-0.0" is just zero. */
 const write = (number) => number.replace(/^-(?=0(\.0*)?$)/, "").replace("-", "−").replace(".", home.point);
@@ -277,6 +279,14 @@ export function rateNow(state, slots = [], now = 0) {
   return price ?? slots.find((s) => s.start <= now && s.end > now)?.price ?? null;
 }
 
+/** Whether a price is below or above what the home chose: "cheap", "red" or nothing. The limits are in the units that are shown. */
+export function rateTone(price, limits) {
+  if (missing(price) || !limits) return "";
+  const shown = Number(price.toFixed(3));
+  return !missing(limits.low) && shown < limits.low ? "cheap" : !missing(limits.high) && shown > limits.high ? "red" : "";
+}
+export const hasLimits = (limits) => !missing(limits?.low) || !missing(limits?.high);
+
 /** A number whose unit isn't money is shown as it is, without guessing. */
 const asGiven = (state) => (reading(state) === null ? null : [short(reading(state), 2), text(state.attributes.unit_of_measurement)].filter(Boolean).join(" "));
 
@@ -322,13 +332,13 @@ export function tapView(hass, entity, name) {
   return offline(state) ? null : { entity, domain: domainOf(entity), kind: "toggle", name, on: isOn(state) };
 }
 
-export function statusItems(hass, slots, prices, now, usage = "") {
+export function statusItems(hass, slots, prices, now, usage = "", limits = null) {
   const at = (key) => stateOf(hass, slots[key]);
   const items = [];
   const add = (key, label, value, tone = "", tap = null) => { if (slots[key]) items.push({ key, label, value, tone, tap }); };
   add("mode", "Mode", offline(at("mode")) ? "Offline" : at("mode").state);
   const rate = rateText(at("rate"), prices, now);
-  if (slots.rate || prices.length) items.push({ key: "rate", label: "Electricity rate", value: rate ?? "Offline", tone: "" });
+  if (slots.rate || prices.length) items.push({ key: "rate", label: "Electricity rate", value: rate ?? "Offline", tone: rateTone(rateNow(at("rate"), prices, now), limits) });
   const demand = reading(at("demand"));
   add("demand", "Using now", demand === null ? "Offline" : watts(demand, at("demand").attributes.unit_of_measurement), demand === null ? "" : usage ?? "");
   const warm = heatingNow(at("climate"), at("heating_status"), at("forecast"));
@@ -690,7 +700,7 @@ export function allPrices(states) {
 export const priceSlots = (states, now) => allPrices(states).filter((slot) => slot.end > now && slot.start < now + DAY);
 
 /** Bars as percentages of the chart, with room below zero only when it is needed. */
-export function priceBars(slots, now) {
+export function priceBars(slots, now, limits = null) {
   if (!slots.length) return null;
   const start = Math.min(slots[0].start, now);
   const end = start + DAY;
@@ -699,12 +709,13 @@ export function priceBars(slots, now) {
   const dear = home.currency === "GBP" ? 20 : (slots.reduce((sum, slot) => sum + slot.price, 0) / slots.length) * 1.25;
   const low = Math.min(0, ...slots.map((slot) => slot.price));
   const y = (price) => ((high - price) / (high - low)) * 100;
+  const tone = ({ price }) => (hasLimits(limits) ? { cheap: "free", red: "high" }[rateTone(price, limits)] ?? "mid" : price <= 0 ? "free" : price > dear ? "high" : "mid");
   return {
     start, end, until: Math.min(end, slots.at(-1).end),
     bars: slots.filter((slot) => slot.start < end).map((slot) => ({
       left: ((slot.start - start) / DAY) * 100, width: ((Math.min(slot.end, end) - slot.start) / DAY) * 100,
       top: Math.min(y(slot.price), y(0)), height: Math.abs(y(slot.price) - y(0)),
-      tone: slot.price <= 0 ? "free" : slot.price > dear ? "high" : "mid",
+      tone: tone(slot),
     })),
   };
 }

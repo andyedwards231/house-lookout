@@ -1,5 +1,5 @@
 // House Lookout: the Edit page. Changes are made to a draft, and nothing is saved until Save.
-import { currencyNow, domainOf, esc, humanise, nameOf, short } from "./logic.js";
+import { currencyNow, domainOf, esc, humanise, nameOf, priceUnit, short } from "./logic.js";
 import { icon, settingsTabs } from "./views.js";
 
 export const SECTIONS = {
@@ -160,6 +160,8 @@ export function findEntities(hass, domains, query, most = 60) {
 export function unnamed(draft) {
   for (const [key, word] of [["rooms", "room"], ["cars", "car"], ["places", "place"], ["devices", "device"]]) if (draft[key].some((item) => !item.name?.trim())) return `Give every ${word} a name first.`;
   if (draft.limits && draft.limits.very_high <= draft.limits.high) return "“Using now” has to turn red at a higher level than it turns yellow.";
+  const { low = null, high = null } = draft.rate_limits ?? {};
+  if (low !== null && high !== null && high < low) return "The electricity rate has to turn red at a higher price than it turns green.";
   return null;
 }
 
@@ -253,10 +255,14 @@ function devicesEditor(hass, draft) {
 
 const priceEditor = (price) => `<div class="box"><label class="name">Price of a cubic metre of water${currencyNow() ? `, in ${esc(currencyNow())}` : ""}<input type="text" inputmode="decimal" maxlength="12" data-amount="water_price" value="${price ?? ""}" placeholder="Not set" autocomplete="off"></label><p class="q sm">Add the sewerage price to it if you pay that too. Without a price, water is shown by how much was used.</p></div>`;
 
-/** A typed amount: empty is null, and anything that isn’t a sensible price is undefined. */
-export function amount(typed) {
+const RATES = { low: "Turn the rate green below", high: "Turn the rate red above" };
+const rateEditor = (limits) => `<div class="box">${Object.entries(RATES).map(([key, label]) => `<label class="name">${label}${priceUnit() ? `, in ${esc(priceUnit())}` : ""}<input type="text" inputmode="text" maxlength="12" data-amount="rate_limits/${key}" data-any value="${limits[key] ?? ""}" placeholder="Not set" autocomplete="off"></label>`).join("")}<p class="q sm">In between, it looks as usual. The price charts use the same colours. Leave either one empty to do without it.</p></div>`;
+
+/** A typed amount: empty is null, and anything that isn’t a sensible price is undefined. An electricity rate can be nothing, or less. */
+export function amount(typed, any = false) {
   if (!typed.trim()) return null;
-  const value = Number(typed.trim().replace(",", "."));
+  const value = Number(typed.trim().replace(",", ".").replace("−", "-"));
+  if (any === true) return Math.abs(value) <= 100_000 ? value : undefined;
   return value > 0 && value <= 1000 ? value : undefined;
 }
 
@@ -273,7 +279,7 @@ function details(hass, draft, ui) {
     const room = draft.rooms.find((each) => each.id === roomId);
     return room ? roomEditor(hass, draft, room, ui) : roomList(draft);
   }
-  return `<h2>${SECTIONS[section][0]}</h2><div>${USES[section].map((key) => field(hass, `slots/${key}`, SLOTS[key], draft.slots[key])).join("")}</div>${section === "status" && draft.slots.demand ? limitsEditor(draft.limits) : ""}${section === "energy" ? devicesEditor(hass, draft) : section === "water" ? priceEditor(draft.water_price) : ""}`;
+  return `<h2>${SECTIONS[section][0]}</h2><div>${USES[section].map((key) => field(hass, `slots/${key}`, SLOTS[key], draft.slots[key])).join("")}</div>${["status", "energy"].includes(section) && ["rate", "rates_today", "rates_tomorrow"].some((key) => draft.slots[key]) ? rateEditor(draft.rate_limits) : ""}${section === "status" && draft.slots.demand ? limitsEditor(draft.limits) : ""}${section === "energy" ? devicesEditor(hass, draft) : section === "water" ? priceEditor(draft.water_price) : ""}`;
 }
 
 function picker(hass, ui) {

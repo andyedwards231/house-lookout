@@ -76,6 +76,7 @@ def full_layout(house):
         ],
         "limits": {"high": 900, "very_high": 2500},
         "water_price": 3.85,
+        "rate_limits": {"low": 10.5, "high": 25},
         "devices": [
             {"id": f"device-{each}", "name": f"Device {each}", "power": ref(f"sensor.power_{each}")}
             for each in range(20)

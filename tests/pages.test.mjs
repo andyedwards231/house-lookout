@@ -122,7 +122,7 @@ test("the limits for the electricity being used can be chosen, and have to be in
   editor.draft.limits.very_high = 850;
   assert.match(unnamed(editor.draft), /higher level/);
   editor.draft.slots.demand = null;
-  assert.ok(!editView(context(home, { editor })).includes("limits/high"));
+  assert.ok(!editView(context(home, { editor })).includes("\"limits/high"));
 });
 
 test("the Home page shades when heat is expected", () => {
@@ -159,19 +159,20 @@ test("the parcel box can switch something, and only when that was chosen", async
   assert.match(editView(context(home, { editor: await editing(home, { section: "status" }) })), /Tap the parcel box to turn this on or off/);
 });
 
-test("the family clock is a choice, and says more about whoever is tapped", async () => {
+test("the family clock is a choice, and a tap shows where someone is", async () => {
   const home = new FakeHome({ now: NOW });
   assert.ok(!pageView(context(home)).includes('class="dial"'));
   home.layout.household = "clock";
-  const html = pageView(context(home, { who: "robin" }));
-  assert.equal(html.split('data-do="who"').length - 1, FAMILY.length);
+  const html = pageView(context(home));
+  assert.equal(html.split('data-do="person"').length - 1, FAMILY.length);
   assert.ok(!/class="hand [^"]*place/.test(html)); // The boxes of the other layout use that name.
-  assert.match(html, /<b>Robin<\/b> Allotment since \d\d:\d\d, phone 80%/);
-  assert.match(pageView(context(home)), /Tap a face to see more/);
+  assert.match(html, /aria-label="Robin, Allotment since \d\d:\d\d, phone 80%. Show on the map"/);
+  assert.match(html, /Tap a face to see them on the map/);
+  assert.match(pageView(context(home, { tab: "map", map: "ready", spot: "robin" })), /<b>Robin<\/b><span>Allotment since \d\d:\d\d, phone 80%/);
   assert.match(editView(context(home, { editor: await editing(home, { section: "household" }) })), /<option value="clock" selected>Family clock/);
   for (const id of Object.keys(home.states)) home.states[id] = { ...home.states[id], state: "unavailable", attributes: {} };
   home.build();
-  assert.ok(!/undefined|NaN|\[object|null/.test(pageView(context(home, { who: "robin" }))));
+  assert.ok(!/undefined|NaN|\[object|null/.test(pageView(context(home, { tab: "map", map: "ready", spot: "robin" }))));
 });
 
 test("a tile never takes on a style meant for something that floats over the page", () => {

@@ -22,7 +22,7 @@ Everything is chosen by the user. No device, name, room or place is built in. No
 | `messages.py` | WebSocket commands in part 5, and the picture view |
 | `pages.py`, `layout.py`, `house.py`, `panel.py` | House pages, the one-time copy from Wall Panel, the sidebar page |
 | `alarm_control_panel.py`, `sensor.py`, `binary_sensor.py`, `event.py`, `button.py` | Entities |
-| `frontend/` | `panel.js` (shell), `views.js`, `logic.js`, `energy.js` (each day's bill), `edit.js` (house); `lookout.js`, `alarm.js`, `guard.js` (live data, code, cameras, tablet moves), `setup.js`, `setup-choices.js` (security); `sidebar.js` (hides Home Assistant's sidebar) |
+| `frontend/` | `panel.js` (shell), `views.js`, `logic.js`, `energy.js` (each day's bill), `rooms.js` (each room's last 24 hours), `edit.js` (house); `lookout.js`, `alarm.js`, `guard.js` (live data, code, cameras, tablet moves), `setup.js`, `setup-choices.js` (security); `sidebar.js` (hides Home Assistant's sidebar) |
 
 ## 2. The rules
 
@@ -255,6 +255,9 @@ Short, everyday British English, in sentences a tired person understands. No jar
 
 - **Heating** is coloured, and says "Heating now", only while heat is asked for. The thermostat's `hvac_action` decides. If it has none, a `current_heating_demand_percent` above 0 on the heating status or heating forecast sensor does. A high target alone never counts.
 - **Using now** turns yellow, then red, above the two limits chosen on the Edit page (`limits` in the layout, in watts). It changes after 30 seconds, so a short burst is ignored.
+- **The electricity rate** is green below `rate_limits.low` and red above `rate_limits.high`. Either can be null. They are in the units prices are shown in, such as pence, and may be negative. When one is set, the price charts use them instead of their usual colours.
+- **Room charts** come from `history/history_during_period`, asked for every five minutes and only for the room that is open. Each point is the average of a quarter of an hour; low and high are real readings. Time when a sensor wasn't answering is left blank. A `climate` entity's readings are in its attributes, so it is asked for with them. A chart always covers at least 3° or 15%, so small changes look small.
+- **Tapping a person** opens the map card with everyone else set to `focus: false`, so it only keeps that person in view.
 - **The heating forecast** is shaded wherever a point of its `forecast` has a `heating_demand_percent` above 0. A forecast without that has no shading.
 
 - **A tap on the parcel box** turns the helper in the `parcel_tap` slot on or off. It must be an `input_boolean`. With none chosen, the block can't be tapped.

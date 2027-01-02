@@ -106,8 +106,13 @@ They stop after 3 minutes, or sooner if you enter the code, and never start agai
 
 Press the pencil to change what it shows.
 
-- **Household > Show people as:** a tile each, or a family clock. A tile says where someone is and since when, their speed and distance if they're driving, or the street they're on if they're out. A battery shows at 20% or less. Anyone who can see the screen can read this.
+- **Household > Show people as:** a tile each, or a family clock. A tile says where someone is and since when, their speed and distance if they're driving, or the street they're on if they're out. A battery shows at 20% or less. Anyone who can see the screen can read this. Tap someone to open the family map where they are.
+- **Status row > Turn the rate green below, and red above:** choose either or both. The price charts use the same colours.
 - **Status row > Tap the parcel box to turn this on or off:** choose a toggle helper, such as one for "parcel in box". Leave it empty and the block does nothing.
+
+## The Rooms page
+
+A room with a temperature or humidity sensor shows the last 24 hours beside each number. Touch a chart, or slide along it, to see what it was at that time. There is nothing to set up: it uses the history Home Assistant already keeps.
 
 ## The Energy and water page
 

@@ -1,8 +1,9 @@
 // House Lookout: the pages, as markup. Everything that comes from an entity goes through esc().
+import { readingsOf, shownRoom, trends } from "./rooms.js";
 import { BACK, dayBill, tariff, usingNow, wait, whereItWent } from "./energy.js";
 import {
   DASH, arrange, atHome, carView, cash, clock, controlView, costView, dayName, decimal, degrees, esc, familyClock, forecast, hasAny, homeCount, heatWords, hourMarks, inMain, lightsOn, lowBattery,
-  emptyTabs, longDate, meterDays, money, num, offline, personLine, percent, personTile, priceBars, priceSlots, priceText, rateText, readPerson, roomView,
+  emptyTabs, longDate, meterDays, money, num, offline, personLine, percent, personTile, priceBars, priceSlots, priceText, rateNow, rateText, rateTone, hasLimits, readPerson, roomView,
   short, shownSections, startOfDay, stateOf, statusItems, tapView, useHome, volume, waterStatus, waterWeek, watts, weatherLine, weekdayName,
 } from "./logic.js";
 
@@ -56,7 +57,7 @@ function tile(person, { layout, ui, now, zone }) {
   const [first, second] = personTile(person, now, zone);
   const look = person.kind === "driving" ? "drives" : atHome(person, layout.places) ? "in" : ["stale", "missing"].includes(person.kind) ? "unsure" : "";
   const charge = lowBattery(person) ? `<em class="low">${person.battery}%</em>` : person.charging ? `<em>${BOLT}</em>` : "";
-  return `<li class="${look}" title="${esc(`${person.name}, ${personLine(person, now, zone)}`)}"><span class="pic">${avatar(person, ui, false)}${charge}</span><div><b>${esc(person.name)}</b><p><span>${esc(first)}</span>${second ? `<span>${esc(second)}</span>` : ""}</p></div></li>`;
+  return `<li class="${look}" title="${esc(`${person.name}, ${personLine(person, now, zone)}`)}"><span class="pic">${avatar(person, ui, false)}${charge}</span><div><b>${esc(person.name)}</b><p><span>${esc(first)}</span>${second ? `<span>${esc(second)}</span>` : ""}</p></div><button class="go" data-do="person" data-value="${esc(person.id)}" aria-label="${esc(`Show ${person.name} on the map`)}"></button></li>`;
 }
 
 export function household(context) {
@@ -82,12 +83,11 @@ function clockCard(context) {
   const { layout, ui, now, zone } = context;
   const people = everyone(context);
   const { spots, hands } = ui.clock ?? familyClock(null, people, layout.places);
-  const who = people.find((person) => person.id === ui.who);
   return `<section class="card household family"><h2>Household</h2><div class="dial-room"><div class="dial"><svg viewBox="0 0 320 320" aria-hidden="true"><circle class="rim" cx="160" cy="160" r="160"/><circle class="middle" cx="160" cy="160" r="133"/>${spots.map(rimName).join("")}</svg>
     ${people.map((person) => {
       const hand = hands[person.id];
-      return `<div class="hand ${["stale", "missing"].includes(person.kind) ? "stale" : ""}" style="--a:${hand.angle}deg;--reach:${hand.reach};--size:${hand.face};z-index:${hand.reach < 25 ? 2 : 1}"><button data-do="who" data-value="${esc(person.id)}" aria-pressed="${person.id === ui.who}" aria-label="${esc(`${person.name}, ${personLine(person, now, zone)}`)}">${avatar(person, ui)}</button></div>`;
-    }).join("")}<i class="pin"></i></div></div><p class="who q sm">${who ? `<b>${esc(who.name)}</b> ${esc(personLine(who, now, zone))}` : "Tap a face to see more"}</p></section>`;
+      return `<div class="hand ${["stale", "missing"].includes(person.kind) ? "stale" : ""}" style="--a:${hand.angle}deg;--reach:${hand.reach};--size:${hand.face};z-index:${hand.reach < 25 ? 2 : 1}"><button data-do="person" data-value="${esc(person.id)}" aria-label="${esc(`${person.name}, ${personLine(person, now, zone)}. Show on the map`)}">${avatar(person, ui)}</button></div>`;
+    }).join("")}<i class="pin"></i></div></div><p class="who q sm">Tap a face to see them on the map</p></section>`;
 }
 
 /* ---------- Charts ---------- */
@@ -96,8 +96,8 @@ function hours(marks) {
   return `<div class="hours q">${marks.map(({ at, label }) => `<span class="${at < 0.05 ? "start" : at > 0.93 ? "end" : ""}" style="left:${(at * 100).toFixed(2)}%">${label}</span>`).join("")}</div>`;
 }
 
-function priceChart({ now, zone }, slots) {
-  const chart = priceBars(slots, now);
+function priceChart({ layout, now, zone }, slots) {
+  const chart = priceBars(slots, now, layout.rate_limits);
   if (!chart) return '<div class="none q">No prices yet</div>';
   const waiting = (chart.end - chart.until) / (chart.end - chart.start);
   return `<div class="bars" role="img" aria-label="Electricity price for the next 24 hours, from ${priceText(Math.min(...slots.map((s) => s.price)))} to ${priceText(Math.max(...slots.map((s) => s.price)))}">
@@ -155,7 +155,7 @@ function statBlock({ key, label, value, tone, tap }, hass, ui) {
 }
 
 function status({ hass, layout, ui, now }, slots) {
-  const items = statusItems(hass, layout.slots, slots, now, ui.usage?.level);
+  const items = statusItems(hass, layout.slots, slots, now, ui.usage?.level, layout.rate_limits);
   return !items.length ? "" : `<div class="stats" style="--count:${items.length}">${items.map((item) => statBlock(item, hass, ui)).join("")}</div>`;
 }
 
@@ -169,11 +169,12 @@ function rooms({ hass, layout }) {
 
 const PRICES = ["rate", "rates_today", "rates_tomorrow"];
 const rate = ({ hass, layout, now }, slots) => esc(rateText(stateOf(hass, layout.slots.rate), slots, now) ?? DASH);
+const tint = ({ hass, layout, now }, slots) => rateTone(rateNow(stateOf(hass, layout.slots.rate), slots, now), layout.rate_limits);
 
 function energy(context, slots) {
   const { hass, layout } = context;
   const costs = [["cost_electricity", "Electricity"], ["cost_gas", "Gas"]].filter(([key]) => layout.slots[key]);
-  return `<section class="card energy"><h2>Energy today</h2><div class="kv">${costs.map(([key, name]) => `<div><b>${esc(costView(stateOf(hass, layout.slots[key])).brief)}</b>${name}</div>`).join("")}${hasAny(layout, ...PRICES) ? `<div><b>${rate(context, slots)}</b>Rate now</div>` : ""}</div>${hasAny(layout, "rates_today", "rates_tomorrow") ? priceChart(context, slots) : ""}</section>`;
+  return `<section class="card energy"><h2>Energy today</h2><div class="kv">${costs.map(([key, name]) => `<div><b>${esc(costView(stateOf(hass, layout.slots[key])).brief)}</b>${name}</div>`).join("")}${hasAny(layout, ...PRICES) ? `<div><b class="${tint(context, slots)}">${rate(context, slots)}</b>Rate now</div>` : ""}</div>${hasAny(layout, "rates_today", "rates_tomorrow") ? priceChart(context, slots) : ""}</section>`;
 }
 
 function weekBars(week, unit) {
@@ -258,7 +259,7 @@ function control(each, room, { hass, ui, now, zone }) {
 function roomsPage(context) {
   const { hass, layout, ui } = context;
   if (emptyTabs(layout).has("rooms")) return nothing(context, "No rooms have been set up yet.");
-  const room = layout.rooms.find((each) => each.id === ui.room) ?? layout.rooms[0];
+  const room = shownRoom(layout, ui);
   const view = roomView(hass, room);
   const lights = lightsOn(hass, layout.rooms).length;
   const heated = layout.slots.climate && layout.slots.forecast && room.controls.some((each) => each.entity === layout.slots.climate);
@@ -266,7 +267,7 @@ function roomsPage(context) {
     const item = roomView(hass, each);
     return `<button class="${each === room ? "sel" : ""}" aria-pressed="${each === room}" data-do="room" data-value="${esc(each.id)}"><span>${esc(each.name)}</span><small>${item.hasSensor ? degrees(item.temperature) : ""}</small></button>`;
   }).join("")}</div><button class="act dark" data-do="lights_off" ${lights && ui.connected && !ui.lightsBusy ? "" : "disabled"}>${ui.lightsBusy ? "Turning off…" : "All lights off"}</button></div>
-  <section class="card room"><div class="row end"><div><h2>${esc(room.name)}</h2><div class="huge">${degrees(view.temperature)}</div></div><span class="q air">${esc(view.air)}</span></div>
+  <section class="card room">${readingsOf(room).length ? `<div class="row"><h2>${esc(room.name)}</h2><span class="q sm">${room.humidity ? "" : esc(view.air)}</span></div>${trends(room, context)}` : `<div class="row end"><div><h2>${esc(room.name)}</h2><div class="huge">${degrees(view.temperature)}</div></div><span class="q air">${esc(view.air)}</span></div>`}
     <div class="cg ${room.controls.length > 6 ? "tight" : ""}" style="--rows:${Math.max(1, Math.ceil(room.controls.length / 2))}">${room.controls.map((each) => control(each, room, context)).join("") || '<p class="q">Nothing to switch in this room.</p>'}</div>
     ${heated ? `<div class="next"><h2>Heating forecast, next 24 hours</h2>${heating(context, 84).chart}</div>` : ""}</section></div>`;
 }
@@ -354,8 +355,9 @@ function tariffCard(context, prices) {
   const when = next && !(simple && next.start <= now) ? `<div class="ahead"><h2>${simple ? "" : "Cheapest, "}${priceText(next.price)} ${simple ? "from" : "at"} ${clock(next.start, zone)}, in</h2><b class="big">${wait(next.start - now)}</b></div>` : !simple && cheap ? `<div class="ahead"><h2>Cheapest now, for</h2><b class="big">${wait(runs[0].end - now)}</b></div>` : "";
   const end = now + 24 * 3_600_000;
   const until = runs.at(-1)?.end ?? now;
-  const band = !hasAny(layout, "rates_today", "rates_tomorrow") ? "" : !simple || !runs.length ? priceChart(context, slots) : `<div class="band" role="img" aria-label="${esc(runs.map((run) => `${priceText(run.price)} until ${clock(run.end, zone)}`).join(", "))}">${runs.map((run) => `<i class="${run.price === low && prices.varies ? "low" : ""}" style="flex:${(run.end - run.start) / 60_000}" title="${clock(run.start, zone)} to ${clock(run.end, zone)}, ${priceText(run.price)}"></i>`).join("")}${end - until > 60_000 ? `<span class="q sm" style="flex:${(end - until) / 60_000}">${end - until > 5 * 3_600_000 ? "Later prices aren’t out yet" : ""}</span>` : ""}</div>${hours(hourMarks(now, end, zone))}`;
-  return `<section class="card tariff ${simple ? "" : "many"}"><div class="row"><div><h2>Price now</h2><b class="big">${rate(context, slots)}</b></div>${when}</div>${band}</section>`;
+  const shade = (price) => (hasLimits(layout.rate_limits) ? { cheap: "low", red: "high" }[rateTone(price, layout.rate_limits)] ?? "" : price === low && prices.varies ? "low" : "");
+  const band = !hasAny(layout, "rates_today", "rates_tomorrow") ? "" : !simple || !runs.length ? priceChart(context, slots) : `<div class="band" role="img" aria-label="${esc(runs.map((run) => `${priceText(run.price)} until ${clock(run.end, zone)}`).join(", "))}">${runs.map((run) => `<i class="${shade(run.price)}" style="flex:${(run.end - run.start) / 60_000}" title="${clock(run.start, zone)} to ${clock(run.end, zone)}, ${priceText(run.price)}"></i>`).join("")}${end - until > 60_000 ? `<span class="q sm" style="flex:${(end - until) / 60_000}">${end - until > 5 * 3_600_000 ? "Later prices aren’t out yet" : ""}</span>` : ""}</div>${hours(hourMarks(now, end, zone))}`;
+  return `<section class="card tariff ${simple ? "" : "many"}"><div class="row"><div><h2>Price now</h2><b class="big ${tint(context, slots)}">${rate(context, slots)}</b></div>${when}</div>${band}</section>`;
 }
 
 function energyPage(context) {
@@ -373,8 +375,9 @@ function energyPage(context) {
 function mapPage(context) {
   const { ui, layout } = context;
   if (emptyTabs(layout).has("map")) return nothing(context, "Nobody has been added yet.");
+  const spot = ui.map === "ready" && everyone(context).find((person) => person.id === ui.spot);
   // The list shows until the map is really there, so the page is never blank.
-  return `<div class="map-page"><div class="map ${ui.map === "ready" ? "" : "waiting"}" data-keep="map"></div>${ui.map === "ready" ? "" : `<div class="instead"><div class="row"><p class="q" role="status">${ui.map === "failed" ? "The map couldn’t be opened, so here is where everyone is." : ui.map === "empty" ? "Nobody is sharing a location, so there is nothing to put on the map." : "Opening the map…"}</p>${ui.map === "failed" ? '<button class="pill d" data-do="map_again">Try again</button>' : ""}</div>${household(context)}</div>`}</div>`;
+  return `<div class="map-page"><div class="map ${ui.map === "ready" ? "" : "waiting"}" data-keep="map"></div>${spot ? `<div class="spot"><p><b>${esc(spot.name)}</b><span>${esc(personLine(spot, context.now, context.zone))}</span></p><button class="pill d" data-do="tab" data-value="map">Show everyone</button></div>` : ""}${ui.map === "ready" ? "" : `<div class="instead"><div class="row"><p class="q" role="status">${ui.map === "failed" ? "The map couldn’t be opened, so here is where everyone is." : ui.map === "empty" ? "Nobody is sharing a location, so there is nothing to put on the map." : "Opening the map…"}</p>${ui.map === "failed" ? '<button class="pill d" data-do="map_again">Try again</button>' : ""}</div>${household(context)}</div>`}</div>`;
 }
 
 /* ---------- The page ---------- */
