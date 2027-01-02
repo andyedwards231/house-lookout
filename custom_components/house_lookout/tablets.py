@@ -142,16 +142,20 @@ class Tablets:
         camera = self._lookout.resolve(show["camera"])
         if camera is None or not self._tablets:
             return
+        seconds = show["seconds"]
+        if self._showing and self._showing["camera"] == camera:
+            # Movement just after the doorbell mustn't cut short what the doorbell asked for.
+            seconds = max(seconds, self._showing["until"] - now)
         self._shown += 1
         self._showing = {
             "id": f"{int(now)}-{self._shown}",
             "camera": camera,
             "title": show["name"] or ref_name(self._hass, show["when"]),
-            "until": now + show["seconds"],
+            "until": now + seconds,
         }
         if self._timer:
             self._timer.cancel()
-        self._timer = self._hass.loop.call_later(show["seconds"], self._shown_enough)
+        self._timer = self._hass.loop.call_later(seconds, self._shown_enough)
         for tablet in self._tablets:
             self._wake(tablet, now)
         self._lookout.async_show()

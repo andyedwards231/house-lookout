@@ -167,6 +167,31 @@ async def test_the_doorbell_brings_up_its_camera_for_a_while(home):
     assert showing(home) is None
 
 
+async def test_movement_after_the_doorbell_doesnt_cut_it_short(home):
+    doorbell(home)
+    home.settings["shows"].append(
+        {
+            "id": "s2",
+            "name": "Someone’s outside",
+            "when": home.ref("binary_sensor.porch_motion", "off", device_class="motion"),
+            "camera": home.settings["shows"][0]["camera"],
+            "seconds": 15,
+        }
+    )
+    await home.start()
+    home.on("porch_motion")
+    await home.settle()
+    assert showing(home)["title"] == "Someone’s outside"
+    home.on("doorbell")
+    home.off("porch_motion")
+    home.on("porch_motion")
+    await home.settle()
+    await home.wait(20)
+    assert showing(home), "the doorbell asked for 30 seconds"
+    await home.wait(15)
+    assert showing(home) is None
+
+
 async def test_a_doorbell_that_comes_back_hasnt_rung(home):
     doorbell(home, state="unavailable")
     await home.start()

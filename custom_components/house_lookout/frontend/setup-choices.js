@@ -14,10 +14,11 @@ const domain = (each) => each.domain ?? domainOf(each.entity_id);
 const sensesMovement = (each) => MOVES.includes(each.device_class) && !NOT_PEOPLE.test(words(each));
 
 const DOORBELL = (each) => each.device_class === "doorbell" || says(/door ?bell.*(visitor|ring|press|button)|visitor|(ring|press|button).*door ?bell/i)(each);
+const sensesPerson = (each) => PERSON.test(words(each)) && (!each.device_class || MOVES.includes(each.device_class));
 
 /** For each kind of question: what could ever be used, and what is worth offering first. */
 const OFFERS = {
-  people: [["binary_sensor"], (each) => PERSON.test(words(each)) && (!each.device_class || MOVES.includes(each.device_class))],
+  people: [["binary_sensor"], sensesPerson],
   movement: [["binary_sensor"], (each) => sensesMovement(each) && !PERSON.test(words(each))],
   upstairs: [["binary_sensor"], sensesMovement],
   opens: [["binary_sensor", "lock", "cover"], (each) => domain(each) === "lock" || (domain(each) === "cover" ? COVERS : OPENS).includes(each.device_class)],
@@ -34,7 +35,7 @@ const OFFERS = {
   battery: [["sensor"], (each) => each.device_class === "battery"],
   wake: [["binary_sensor"], sensesMovement],
   charger: [["switch"], says(/charg/i)],
-  show_when: [["binary_sensor", "event", "input_boolean"], (each) => DOORBELL(each)],
+  show_when: [["binary_sensor", "event", "input_boolean"], (each) => DOORBELL(each) || sensesPerson(each) || sensesMovement(each)],
   show_camera: [["camera"], always],
   ai: [["ai_task"], always],
   scripts: [["script"], always],

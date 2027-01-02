@@ -543,6 +543,16 @@ test("a charger needs a battery to go by, and room between starting and stopping
   assert.deepEqual([wrong().step, wrong().field], ["tablets", "tablets/t1"]);
 });
 
+test("a doorbell, a person or movement can bring up a camera", async () => {
+  const page = await open({ settings: full() }, "tablets");
+  const { near, rest } = candidates(page._hass, page.setup.options, page.setup.draft, { path: "shows", kind: "show_when" });
+  const ids = [...near, ...rest].map((each) => each.value);
+  for (const id of ["binary_sensor.doorbell_visitor", "binary_sensor.doorbell_person", "binary_sensor.garden_person", "binary_sensor.hall_motion"]) assert.ok(ids.includes(id), id);
+  for (const id of ["binary_sensor.front_door", "binary_sensor.washer", "binary_sensor.drive_camera_vehicle", "input_boolean.bedtime"]) assert.ok(!ids.includes(id), id);
+  await page.choose("shows", "binary_sensor.garden_person");
+  assert.equal(page.setup.draft.shows.at(-1).name, "Garden person");
+});
+
 test("a doorbell needs a camera to show", async () => {
   const page = await open({ settings: full() }, "tablets");
   await page.choose("shows", "binary_sensor.doorbell_visitor");

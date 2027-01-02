@@ -264,13 +264,13 @@ function tabletCard(context, tablet, index) {
 /** Cameras that come up on every wall tablet when something happens. */
 function showsField(context) {
   const { setup } = context.ui;
-  return field("shows", "Doorbell and other cameras", "When something happens, every wall tablet shows a camera for a while, then goes back.", `<div class="sstack">${setup.draft.shows.map((show) => {
+  return field("shows", "Doorbell and other cameras", "When a doorbell rings, or a sensor sees a person or movement, every wall tablet shows a camera for a while, then goes back. Add each sensor separately. Movement can go off often, so a person sensor is usually better.", `<div class="sstack">${setup.draft.shows.map((show) => {
     const path = `shows/${show.id}`;
     return `<div class="ssound" data-field="${esc(path)}"><div class="shead"><label class="slabel">Words at the top${box(`${path}/name`, "Words at the top", show.name)}</label>${cross(path, show.name || "this camera")}</div>
       <div class="slabel"><span>When this turns on</span>${entities(context, `${path}/when`, "show_when", "Choose what", "Choose what brings the camera up")}</div>
       <div class="slabel"><span>Show this camera</span>${entities(context, `${path}/camera`, "show_camera", "Choose a camera")}</div>
       <div class="slabel"><span>For</span>${choice(setup, `${path}/seconds`, "How long to show it", [[15, "15 s"], [30, "30 s"], [60, "1 min"], [120, "2 min"]], show.seconds)}</div></div>`;
-  }).join("")}${opener(setup, "Add a doorbell or sensor", "shows", "show_when")}</div>${pickList(context, "shows", "show_when")}`);
+  }).join("")}${opener(setup, "Add a doorbell, person or motion sensor", "shows", "show_when")}</div>${pickList(context, "shows", "show_when")}`);
 }
 
 function tabletsStep(context) {
