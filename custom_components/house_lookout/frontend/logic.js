@@ -306,10 +306,16 @@ export function steady(old, level, now) {
   return now - since >= USAGE_WAIT ? { level, since: null } : { level: old.level, since };
 }
 
+/** What a tap on a status block switches. Null when it can't be switched now. */
+export function tapView(hass, entity, name) {
+  const state = stateOf(hass, entity);
+  return offline(state) ? null : { entity, domain: domainOf(entity), kind: "toggle", name, on: isOn(state) };
+}
+
 export function statusItems(hass, slots, prices, now, usage = "") {
   const at = (key) => stateOf(hass, slots[key]);
   const items = [];
-  const add = (key, label, value, tone = "") => { if (slots[key]) items.push({ key, label, value, tone }); };
+  const add = (key, label, value, tone = "", tap = null) => { if (slots[key]) items.push({ key, label, value, tone, tap }); };
   add("mode", "Mode", offline(at("mode")) ? "Offline" : at("mode").state);
   const rate = rateText(at("rate"), prices, now);
   if (slots.rate || prices.length) items.push({ key: "rate", label: "Electricity rate", value: rate ?? "Offline", tone: "" });
@@ -317,7 +323,7 @@ export function statusItems(hass, slots, prices, now, usage = "") {
   add("demand", "Using now", demand === null ? "Offline" : watts(demand, at("demand").attributes.unit_of_measurement), demand === null ? "" : usage ?? "");
   const warm = heatingNow(at("climate"), at("heating_status"), at("forecast"));
   add("climate", warm ? "Heating now" : "Heating", heatingText(at("heating_status"), at("climate")), warm ? "warm" : "");
-  add("parcel", "Parcel box", offline(at("parcel")) ? "Offline" : sentence(at("parcel").state), at("parcel_alert")?.state === "on" && !offline(at("parcel")) ? "hot" : "");
+  add("parcel", "Parcel box", offline(at("parcel")) ? "Offline" : sentence(at("parcel").state), at("parcel_alert")?.state === "on" && !offline(at("parcel")) ? "hot" : "", slots.parcel_tap);
   add("bin", "Next bin", binText(at("bin"), at("bin_when")), at("bin_alert")?.state === "on" && !offline(at("bin")) ? "hot" : "");
   return items;
 }
@@ -484,6 +490,18 @@ function speedOf(hass, attributes, fromLife360) {
   return TO_MPH[unit] ? Math.round((speed * TO_MPH[unit]) / (home.miles ? 1 : TO_MPH["km/h"])) : null;
 }
 
+/** How far from home, in whole miles or kilometres. */
+function distance(hass, { latitude, longitude }) {
+  const house = hass.states["zone.home"]?.attributes ?? hass.config;
+  const [lat, long, toLat, toLong] = [latitude, longitude, house?.latitude, house?.longitude].map((each) => (Number.isFinite(each) ? (each * Math.PI) / 180 : null));
+  if ([lat, long, toLat, toLong].includes(null)) return null;
+  const part = Math.sin((toLat - lat) / 2) ** 2 + Math.cos(lat) * Math.cos(toLat) * Math.sin((toLong - long) / 2) ** 2;
+  return Math.max(1, Math.round(2 * 6371 * Math.asin(Math.min(1, Math.sqrt(part))) * (home.miles ? 0.621371 : 1)));
+}
+
+/** The street from an address, without the number or the country: "12-14 High Street, England". */
+const streetOf = (address) => text((text(address) ?? "").split(",")[0].replace(/^\d+\w?(\s*-\s*\d+\w?)?\s+/, "")) ?? null;
+
 export const STALE_MINUTES = 120;
 
 export function readPerson(hass, person, places, now) {
@@ -508,7 +526,7 @@ export function readPerson(hass, person, places, now) {
   const result = {
     id: person.id, name, initial: (Array.from(name)[0] ?? "?").toLocaleUpperCase(home.tag), entity: person.entity, tracker: trackerId,
     pictures: [own?.attributes?.entity_picture, tracker?.attributes?.entity_picture].map((url) => safePicture(url, hass)).filter(Boolean),
-    kind: "missing", place: null, since: null, seen: trackerSeen ?? personSeen, speed: null, battery: null, charging: false,
+    kind: "missing", place: null, since: null, seen: trackerSeen ?? personSeen, speed: null, battery: null, charging: false, away: null, street: null,
   };
   const state = trackerSeen !== null ? tracker : personSeen !== null ? own : null;
   if (!state) return result;
@@ -527,41 +545,40 @@ export function readPerson(hass, person, places, now) {
     if (driving && !zone) result.place = null;
     return { ...result, kind: "stale" };
   }
-  if (driving) return { ...result, kind: "driving", place: null, speed: trackerSeen === null ? null : speedOf(hass, attributes, fromLife360) };
-  if (!result.place) return { ...result, kind: "away" };
+  const speed = trackerSeen === null ? null : speedOf(hass, attributes, fromLife360);
+  result.away = distance(hass, attributes);
+  // Life360 goes on saying "driving" for a while after someone has parked.
+  if (driving && !(speed === 0 && result.place)) return { ...result, kind: "driving", place: null, speed };
+  if (!result.place) return { ...result, kind: "away", street: streetOf(attributes.address) };
   // A restart makes the last change look recent, so take the earlier of the two.
   const times = [zone ? recent(state.last_changed, now) : null, recent(attributes.at_loc_since, now)].filter((time) => time !== null && time <= result.seen + 30_000);
   result.since = times.length ? Math.min(...times) : null;
   return { ...result, kind: "place" };
 }
 
-const GROUPS = { driving: ["Driving", 0], place: [null, 1], away: ["Out", 2], stale: ["Last seen", 3], missing: ["No location", 4] };
+/** What the place called home is named on this page. */
+const homeName = (places) => places.find((place) => place.zone === "zone.home")?.name ?? "Home";
+export const atHome = (person, places) => person.kind === "place" && person.place.toLowerCase() === homeName(places).toLowerCase();
 
-/** People by place: whoever is driving first, then the fullest place. */
-export function groupPeople(people) {
-  const groups = new Map();
-  for (const person of people) {
-    const [fixed, rank] = GROUPS[person.kind];
-    const title = fixed ?? person.place;
-    const key = `${rank}:${title.toLowerCase()}`;
-    if (!groups.has(key)) groups.set(key, { key, title, kind: person.kind, rank, people: [] });
-    groups.get(key).people.push(person);
-  }
-  return [...groups.values()].sort((a, b) => a.rank - b.rank || b.people.length - a.people.length);
+/** How many are home, in a few words. "Nobody" is only said when it's known where everyone is. */
+export function homeCount(people, places) {
+  const count = people.filter((person) => atHome(person, places)).length;
+  if (count === people.length && count > 1) return "Everyone’s home";
+  return !count && people.every((person) => ["place", "away", "driving"].includes(person.kind)) ? "Nobody’s home" : `${count} of ${people.length} home`;
 }
 
-/** Lay groups out in rows of up to four faces. A bigger group has its own rows. */
-export function packRows(groups, most = 4) {
-  const rows = [];
-  for (const group of groups) {
-    const size = Math.min(most, group.people.length);
-    const row = rows.find((r) => r.size + size <= most);
-    if (row) { row.size += size; row.groups.push(group); } else rows.push({ size, groups: [group] });
-  }
-  return rows;
+/** What a person's tile says under their name: the first line, then the second. */
+export function personTile(person, now, zone) {
+  const far = person.away === null ? "" : `${person.away} ${home.miles ? "mi" : "km"} away`;
+  if (person.kind === "driving") return [person.speed === 0 ? "Stopped" : person.speed === null ? "Driving" : personNote(person, now, zone), far];
+  if (person.kind === "away") return [person.street ?? "Out", far];
+  if (person.kind === "missing") return ["No location", ""];
+  if (person.kind === "place") return [person.place, personNote(person, now, zone)];
+  const hours = Math.floor((now - person.seen) / (60 * MINUTE));
+  return [person.place ?? "Last seen", hours < 24 ? `${hours} h ago` : `Seen ${when(person.seen, now, zone)}`];
 }
 
-export const faceLines = (rows, most = 4) => rows.reduce((sum, row) => sum + Math.max(...row.groups.map((g) => Math.ceil(g.people.length / (g.people.length > most ? 5 : most)))), 0);
+export const lowBattery = (person) => person.battery !== null && person.battery <= 20 && !person.charging;
 
 export function personNote(person, now, zone) {
   if (person.kind === "driving") return person.speed === null ? "No speed" : `${person.speed} ${home.miles ? "mph" : "km/h"}`;
@@ -588,23 +605,23 @@ const round = (value) => Math.round(value * 10) / 10;
 
 /** The places around the clock. They stay put once seen, so the clock doesn’t rearrange itself as people come and go. */
 function clockPlaces(people, places, seen) {
-  const homeName = places.find((place) => place.zone === "zone.home")?.name ?? "Home";
+  const house = homeName(places);
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
   const count = (name) => people.filter((person) => person.kind === "place" && same(person.place, name)).length;
   let names = [];
   for (const name of [...places.map((place) => place.name), ...seen, ...people.filter((person) => person.kind === "place").map((person) => person.place)]) {
-    if (!same(name, homeName) && !names.some((each) => same(each, name))) names.push(name);
+    if (!same(name, house) && !names.some((each) => same(each, name))) names.push(name);
   }
   if (names.length > CLOCK_PLACES) {
     const kept = [...names].sort((a, b) => count(b) - count(a)).slice(0, CLOCK_PLACES);
     names = names.filter((name) => kept.includes(name));
   }
-  const spots = [{ key: "home", name: homeName, share: 2 }, ...names.map((name) => ({ key: `place:${name.toLowerCase()}`, name, share: 1 })),
+  const spots = [{ key: "home", name: house, share: 2 }, ...names.map((name) => ({ key: `place:${name.toLowerCase()}`, name, share: 1 })),
     { key: "driving", name: "Driving", share: 1 }, { key: "out", name: "Out", share: 1 }, { key: "lost", name: "No location", share: 1 }];
   const keyOf = (person) => {
     if (person.kind === "driving") return "driving";
     if (person.kind === "stale" || person.kind === "missing") return "lost";
-    if (person.kind === "place" && same(person.place, homeName)) return "home";
+    if (atHome(person, places)) return "home";
     const key = person.kind === "place" ? `place:${person.place.toLowerCase()}` : "out";
     return spots.some((spot) => spot.key === key) ? key : "out";
   };

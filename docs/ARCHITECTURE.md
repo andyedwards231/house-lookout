@@ -167,6 +167,8 @@ Stored in `house_lookout.security`. A link to an entity is a `Ref`, exactly as i
   "practice": {"on": true, "days": 14, "until": null},  // until is set when setup is finished
   "ai": {"on": false, "ref": null},    // ai_task entity
   "tablets": [{"id": "t1", "name": "Hall tablet", "user_id": "…", "screen": Ref or null, "battery": Ref or null}],
+  "tablet_return": 120,  // seconds untouched before a tablet goes back to its main page: 0 (never) 15 30 60 120 300 600
+  "tablet_night": {"how": "night", "from": "22:30", "to": "06:30"},  // night time. When Lookout is a tablet's main page. Never turns Night on
   "hide_sidebar": false, // Home Assistant's own sidebar, for tablets and everyone who isn't an administrator
   "car_reminder": true, "history_days": 14,
   "wording": {},        // key: sentence, for speech the user changed
@@ -191,6 +193,8 @@ The code is **not** in here. `code.py` keeps salt and scrypt hash in its own pri
   "headline": "All quiet", "detail": "Nobody has stayed outside tonight.",
   "admin": true, "tablet": false,      // tablet: this account belongs to a wall tablet
   "needs_code": false,                 // whether this account needs the code to turn off or stop
+  "tablet_night": false,               // whether Lookout is this tablet's main page now. Sent within 15 seconds of a chosen time
+  "tablet_return": 120,                // see settings. `tabletMove` in `alarm.js` decides, `guard.js` does it
   "hide_sidebar": false,               // whether to hide Home Assistant's sidebar for this account, see `sidebar.js`
   "code_set": true,
   "practice_until": null,
@@ -251,8 +255,17 @@ Short, everyday British English, in sentences a tired person understands. No jar
 - **Using now** turns yellow, then red, above the two limits chosen on the Edit page (`limits` in the layout, in watts). It changes after 30 seconds, so a short burst is ignored.
 - **The heating forecast** is shaded wherever a point of its `forecast` has a `heating_demand_percent` above 0. A forecast without that has no shading.
 
+- **A tap on the parcel box** turns the helper in the `parcel_tap` slot on or off. It must be an `input_boolean`. With none chosen, the block can't be tapped.
+
+## The tiles
+
+- The usual way to show people (`household` in the layout: `tiles` or `clock`; `groups`, from before 1.0.5, becomes `tiles`). One each, always in the order chosen on the Edit page. `personTile` in `logic.js` gives the words.
+- Someone Life360 calls driving, at 0 mph in a known place, counts as being there. Anywhere else they are "Stopped".
+- Distances are in a straight line from `zone.home`. Someone who is out shows the street from Life360's `address`, without the house number.
+- A battery shows at 20% or less. A bolt means charging.
+
 ## The family clock
 
-- A choice on the Edit page (`household` in the layout: `groups` or `clock`). `familyClock` in `logic.js` works out the places and every hand; the page remembers the last answer, so that hands move from where they were.
+- The other choice on the Edit page. `familyClock` in `logic.js` works out the places and every hand; the page remembers the last answer, so that hands move from where they were.
 - Home is twice as wide as the others and always at the top. Driving, Out and No location are always there. Up to four more places fit: the named ones, then others as people visit them. A place that doesn't fit counts as Out, and tapping the face still gives its name.
 - A hand turns the short way round. Coming home adds one whole turn. Nothing moves when nobody has, or when the device asks for less motion.

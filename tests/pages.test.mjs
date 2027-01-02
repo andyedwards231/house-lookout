@@ -132,6 +132,32 @@ test("the Home page shades when heat is expected", () => {
   assert.ok(!html.includes("warmth") && !html.includes("eating expected"));
 });
 
+test("everyone has a tile, in the chosen order, and only batteries worth knowing about show", () => {
+  const family = FAMILY.map((each) => [...each]);
+  family[0][7] = { driving: true, speed: 67.6 };
+  family[3][4] = 12;
+  const html = pageView(context(new FakeHome({ now: NOW, family })));
+  const tiles = html.split('<ul class="people')[1].split("</ul>")[0].split("<li ").slice(1);
+  assert.deepEqual(tiles.map((each) => each.match(/<div><b>([^<]*)/)[1]), FAMILY.map((each) => each[1]));
+  assert.match(tiles[0], /class="drives"[\s\S]*42 mph/);
+  assert.match(tiles[3], /<em class="low">12%/);
+  assert.ok(!tiles[1].includes("<em") && /phone 55%/.test(tiles[1]), "the rest is there for whoever needs it");
+  assert.match(tiles[6], /<em><svg/);
+});
+
+test("the parcel box can switch something, and only when that was chosen", async () => {
+  const home = new FakeHome({ now: NOW });
+  const parcel = (ui) => pageView(context(home, ui)).match(/<(button|div) class="stat[^>]*>(?:(?!<\/\1>)[\s\S])*Parcel box[\s\S]*?<\/\1>/)[0];
+  assert.match(parcel(), /^<button[^>]*role="switch" aria-checked="true"[^>]*data-do="tap" data-value="parcel"/);
+  assert.match(parcel({ pending: { "tap:parcel": { say: "Turning off…" } } }), /Turning off…/);
+  home.states["input_boolean.parcel"] = { ...home.states["input_boolean.parcel"], state: "off" };
+  home.build();
+  assert.match(parcel(), /aria-checked="false"/);
+  home.layout.slots.parcel_tap = null;
+  assert.ok(!pageView(context(home)).includes('data-do="tap"'));
+  assert.match(editView(context(home, { editor: await editing(home, { section: "status" }) })), /Tap the parcel box to turn this on or off/);
+});
+
 test("the family clock is a choice, and says more about whoever is tapped", async () => {
   const home = new FakeHome({ now: NOW });
   assert.ok(!pageView(context(home)).includes('class="dial"'));

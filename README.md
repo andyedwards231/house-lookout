@@ -102,12 +102,21 @@ They stop after 3 minutes, or sooner if you enter the code, and never start agai
 - **A wall tablet's account always needs the code,** because anyone can touch it. Give each tablet its own account and choose it under **Night and Away > More options**.
 - Five wrong codes in a row mean a wait, which gets longer.
 
+## On the Home page
+
+Press the pencil to change what it shows.
+
+- **Household > Show people as:** a tile each, or a family clock. A tile says where someone is and since when, their speed and distance if they're driving, or the street they're on if they're out. A battery shows at 20% or less. Anyone who can see the screen can read this.
+- **Status row > Tap the parcel box to turn this on or off:** choose a toggle helper, such as one for "parcel in box". Leave it empty and the block does nothing.
+
 ## Set up a tablet
 
 1. Sign in on the tablet with its own account, which should not be an administrator.
 2. Set the Start URL to your Home Assistant address followed by `/house-lookout`.
 3. In Lookout's setup, open **Night and Away > More options**. Add the tablet and its screen switch, so an alarm can wake the screen.
 4. In the same place, set **Home Assistant's sidebar** to **Hide**. While Lookout is open, the sidebar is then hidden on wall tablets and for anyone who isn't an administrator. Lookout's menu button still opens it, so this tidies the page and doesn't stop anyone going elsewhere.
+5. Under **Go back to the first page**, choose how long a tablet can be left on another page, from 15 seconds to 10 minutes, or **Never**. It starts at 2 minutes. Touching the screen starts the time again, and it waits while someone is editing, entering a code or dealing with an alarm.
+6. Under **Show Lookout at night**, choose **While Night is on** or **Between set times**. Lookout is then the page the tablet goes back to. Set times only change the page. They don't turn Night on, so nothing is guarded by them.
 
 If an automation turns the tablet's screen off, make it wait while **House Lookout** is `pending` or `triggered`.
 

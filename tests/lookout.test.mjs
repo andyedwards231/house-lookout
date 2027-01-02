@@ -270,7 +270,7 @@ test("a chosen day is a whole day, even when the clocks change", () => {
 });
 
 test("wall tablets move by themselves, gently, and nothing else does", () => {
-  const at = (extra) => tabletMove({ tablet: true, night: true, go: null, tab: "rooms", down: false, idle: 0, busy: false, ...extra });
+  const at = (extra) => tabletMove({ tablet: true, night: true, go: null, home: "home", back: 120_000, tab: "rooms", down: false, idle: 0, busy: false, ...extra });
   assert.deepEqual(at({ tablet: false, go: "lookout", idle: 1e9 }), {});
   assert.deepEqual(at({ go: "lookout", idle: 6000 }), { tab: "lookout" });
   assert.deepEqual(at({ go: "lookout", idle: 1000 }), { wait: 4000 });
@@ -279,8 +279,73 @@ test("wall tablets move by themselves, gently, and nothing else does", () => {
   assert.deepEqual(at({ idle: 120_000 }), { tab: "lookout" });
   assert.ok(at({ idle: 120_000, busy: true }).wait > 0);
   assert.deepEqual(at({ tab: "lookout", idle: 1e6 }), {});
-  assert.deepEqual(at({ night: false, idle: 1e6 }), {});
+  assert.deepEqual(at({ night: false, tab: "home", idle: 1e6 }), {});
   assert.deepEqual(at({ night: false, go: "home", tab: "lookout", idle: 6000 }), { tab: "home" });
+});
+
+test("nothing in the zoomed page is sized in container units, which Safari zooms twice", () => {
+  const clock = STYLE.slice(STYLE.indexOf(".dial-room{"), STYLE.indexOf("/* charts */"));
+  assert.match(clock, /\.dial\{[^}]*width:var\(--dial,100%\)/);
+  assert.doesNotMatch(clock, /\dcq|container-type/);
+});
+
+test("a wall tablet left on another page goes back to its main one after the chosen time", () => {
+  const at = (extra) => tabletMove({ tablet: true, night: false, go: null, home: "home", back: 30_000, tab: "rooms", down: false, idle: 0, busy: false, ...extra });
+  for (const tab of ["rooms", "energy", "map", "lookout"]) assert.deepEqual(at({ tab, idle: 30_000 }), { tab: "home" });
+  assert.deepEqual(at({ idle: 10_000 }), { wait: 20_000 });
+  assert.deepEqual(at({ night: true, idle: 30_000 }), { tab: "lookout" });
+  assert.deepEqual(at({ home: "energy", idle: 30_000 }), { tab: "energy" });
+  for (const held of [{ down: true }, { busy: true }]) assert.deepEqual(at({ ...held, idle: 1e6 }), { wait: 1000 });
+  assert.deepEqual(at({ tablet: false, idle: 1e9 }), {});
+  for (const night of [true, false]) assert.deepEqual(at({ back: 0, night, idle: 1e9 }), {}, "never means never");
+  assert.deepEqual(at({ back: 0, night: true, go: "lookout", idle: 6000 }), { tab: "lookout" }, "night still changes the page once");
+});
+
+test("a tablet through a day and a night, by the clock", (t) => {
+  let now = 1000;
+  t.mock.method(performance, "now", () => now);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pass = (seconds) => { for (let i = 0; i < seconds; i += 1) { now += 1000; t.mock.timers.tick(1000); } };
+  const page = { _ui: { tab: "home" }, _layout: new FakeSecurity().layout(), _draw() {}, _do_tab({ value }) { this._ui.tab = value; guard.moved(); } };
+  const guard = new Guard(page, {});
+  const hear = (mode, tablet_night, more = {}) => guard._receive({ ...scene("off", NOW, { tablet: true }), mode, tablet_night, tablet_return: 30, ...more });
+  const tap = (value) => { guard._touched = now; page._do_tab({ value }); };
+  hear("off", false);
+  tap("rooms");
+  pass(20);
+  tap("energy");
+  pass(20);
+  assert.equal(page._ui.tab, "energy", "a touch starts the time again");
+  pass(12);
+  assert.equal(page._ui.tab, "home");
+  tap("rooms");
+  page._ui.editor = {};
+  pass(300);
+  assert.equal(page._ui.tab, "rooms", "nothing is lost while editing");
+  page._ui.editor = null;
+  pass(3);
+  assert.equal(page._ui.tab, "home");
+  hear("off", true); // The chosen time came. Night itself is off.
+  pass(2);
+  assert.equal(page._ui.tab, "lookout");
+  tap("rooms");
+  pass(32);
+  assert.equal(page._ui.tab, "lookout", "at night it goes back to Lookout");
+  hear("night", true);
+  hear("off", true); // Night was turned off early, and it is still night.
+  pass(60);
+  assert.equal(page._ui.tab, "lookout");
+  hear("off", false);
+  pass(2);
+  assert.equal(page._ui.tab, "home", "morning");
+  hear("off", false, { tablet_return: 0 });
+  tap("map");
+  pass(1000);
+  assert.equal(page._ui.tab, "map");
+  hear("off", false, { tablet: false, tablet_return: 15 });
+  pass(1000);
+  assert.equal(page._ui.tab, "map", "other screens are never moved");
+  guard.close();
 });
 
 test("pages with nothing on them have no tab, and Lookout always does", () => {

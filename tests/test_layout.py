@@ -319,7 +319,12 @@ async def test_older_file_is_upgraded(hass, house, hass_storage):
     assert {section["key"] for section in layout["sections"]} == set(SECTIONS)
     assert set(layout["slots"]) == set(SLOTS) and layout["theme"] == "home_assistant"
     assert layout["limits"] == {"high": 800, "very_high": 1200}
-    assert layout["household"] == "groups"
+    assert layout["household"] == "tiles"
+
+
+def test_the_old_way_to_show_people_becomes_tiles():
+    assert upgrade_layout({"household": "groups"})["household"] == "tiles"
+    assert upgrade_layout({"household": "clock"})["household"] == "clock"
 
 
 async def test_choices_are_saved_and_reach_the_page(house):

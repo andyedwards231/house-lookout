@@ -224,6 +224,8 @@ export function unfinished(draft) {
   if (draft.night_on.how === "time" && !(draft.night_on.from && draft.night_on.to)) return { step: "modes", field: "night_on", text: "Choose both times for Night." };
   if (draft.night_on.how === "time" && draft.night_on.from === draft.night_on.to) return { step: "modes", field: "night_on", text: "Night has to start and end at different times." };
   for (const tablet of draft.tablets) if (!tablet.name) return { step: "modes", field: "tablets", more: true, text: "Give each wall tablet a name." };
+  const { how, from, to } = draft.tablet_night;
+  if (draft.tablets.length && how === "time" && (!from || !to || from === to)) return { step: "modes", field: "tablet_night", more: true, text: "Choose two different times for showing Lookout on wall tablets." };
   if (draft.ai.on && !draft.ai.ref) return { step: "strict", field: "ai", text: "Choose which AI service checks pictures, or turn it off." };
   return null;
 }

@@ -213,22 +213,41 @@ test("the person's picture comes first, then the tracker's", () => {
   assert.equal(read([own, phone], { ...who, tracker: null }).tracker, "device_tracker.life360_sam");
 });
 
-test("groups: driving first, then the fullest place, last seen at the end", () => {
-  const make = (kind, place, id) => ({ kind, place, id });
-  const groups = L.groupPeople([make("stale", "Allotment", 1), make("place", "Work", 2), make("place", "Home", 3), make("place", "home", 4), make("driving", null, 5), make("missing", null, 6), make("away", null, 7)]);
-  assert.deepEqual(groups.map((group) => [group.title, group.people.length]), [["Driving", 1], ["Home", 2], ["Work", 1], ["Out", 1], ["Last seen", 1], ["No location", 1]]);
+test("someone parked at a known place is there, whatever Life360 still says", () => {
+  const sam = (place, extra) => read([tracker("sam", place, extra)], person("sam"));
+  assert.deepEqual([sam("Work", { driving: true, speed: 0 }).kind, sam("Work", { driving: true, speed: 0 }).place], ["place", "Work"]);
+  assert.equal(sam("Work", { driving: true, speed: 30 }).kind, "driving");
+  assert.equal(sam("Work", { driving: true, speed: null }).kind, "driving");
+  const lights = sam("not_home", { driving: true, speed: 0 });
+  assert.deepEqual([lights.kind, L.personTile(lights, NOW, ZONE)[0]], ["driving", "Stopped"]);
 });
 
-test("one to ten people always fit in four lines of faces", () => {
-  // Every way of splitting up to ten people into places.
-  const splits = (left, most) => (left === 0 ? [[]] : Array.from({ length: Math.min(left, most) }, (_, i) => i + 1).flatMap((n) => splits(left - n, n).map((rest) => [n, ...rest])));
-  for (let people = 1; people <= 10; people += 1) {
-    for (const sizes of splits(people, people)) {
-      const rows = L.packRows(sizes.map((size) => ({ people: Array(size).fill({}) })));
-      assert.ok(L.faceLines(rows) <= 4, sizes.join());
-      assert.equal(rows.flatMap((row) => row.groups).reduce((sum, group) => sum + group.people.length, 0), people);
-    }
-  }
+test("a tile says where someone is, how far away, and how old that is", () => {
+  const at = { latitude: 51.5, longitude: -0.12 };
+  const tile = (place, extra) => L.personTile(read([state("zone.home", 0, at), tracker("sam", place, extra)], person("sam")), NOW, ZONE);
+  const there = { latitude: 51.6, longitude: -0.12 }; // 11.1 km, or 6.9 miles.
+  assert.deepEqual(tile("not_home", { ...there, driving: true, speed: 67.6 }), ["42 mph", "7 mi away"]);
+  for (const [address, street] of [["75-95 High Street, England", "High Street"], ["12a Mill Lane", "Mill Lane"], ["High Street, England", "High Street"], ["", "Out"], [null, "Out"], [7, "Out"]]) assert.deepEqual(tile("not_home", { ...there, address }), [street, "7 mi away"]);
+  assert.deepEqual(tile("not_home", { latitude: null }), ["Out", ""]);
+  assert.equal(tile("home", at)[0], "Home");
+  assert.match(tile("home", at)[1], /^\d\d:\d\d$/);
+  assert.deepEqual(tile("Work", { last_seen: ago(200) }), ["Work", "3 h ago"]);
+  assert.match(tile("Work", { last_seen: ago(3000) })[1], /^Seen /);
+  assert.deepEqual(L.personTile(read([], person("sam")), NOW, ZONE), ["No location", ""]);
+});
+
+test("how many are home never says nobody without knowing", () => {
+  const one = (kind, place = null) => ({ kind, place });
+  const say = (...people) => L.homeCount(people, [{ zone: "zone.home", name: "The Nest" }]);
+  assert.equal(say(one("place", "the nest"), one("place", "The Nest")), "Everyone’s home");
+  assert.equal(say(one("place", "The Nest"), one("driving")), "1 of 2 home");
+  assert.equal(say(one("away"), one("driving"), one("place", "Work")), "Nobody’s home");
+  assert.equal(say(one("away"), one("missing")), "0 of 2 home");
+  assert.equal(say(one("away"), one("stale", "The Nest")), "0 of 2 home");
+});
+
+test("a low battery is one at 20% or less that isn't charging", () => {
+  assert.deepEqual([[20, false], [21, false], [5, true], [null, false]].map(([battery, charging]) => L.lowBattery({ battery, charging })), [true, false, false, false]);
 });
 
 /* ---------- The family clock ---------- */

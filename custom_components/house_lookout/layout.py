@@ -243,6 +243,8 @@ def upgrade_layout(value: Any) -> Any:
     layout["sections"] = seen + [
         {"key": key, "visible": True} for key in SECTIONS if key not in names
     ]
+    if layout["household"] == "groups":  # Up to 1.0.4. The tiles took its place.
+        layout["household"] = HOUSEHOLD[0]
     if isinstance(layout["slots"], dict):
         layout["slots"] = {key: ref for key, ref in layout["slots"].items() if key in SLOTS}
     return layout

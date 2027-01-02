@@ -740,6 +740,8 @@ class Lookout:
             "admin": user.is_admin,
             "tablet": self.is_tablet(user),
             "needs_code": self.needs_code(user),
+            "tablet_night": self.is_tablet(user) and self.routine.tablet_night(self.now()),
+            "tablet_return": self.settings["tablet_return"],
             "hide_sidebar": self.settings["hide_sidebar"]
             and (self.is_tablet(user) or not user.is_admin),
         }

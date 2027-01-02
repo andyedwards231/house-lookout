@@ -94,11 +94,11 @@ const room = (name, area, temperature, humidity, controls, light_level = null) =
 export const makeLayout = (people) => ({
   theme: "home_assistant", sections: ["status", "household", "rooms", "forecast", "energy", "water", "cars"].map((key) => ({ key, visible: true })),
   slots: Object.fromEntries(Object.entries({
-    weather: "weather.home", mode: "input_select.home_mode", rate: "sensor.rate", demand: "sensor.demand", climate: "climate.hall", heating_status: "sensor.heating_status", parcel: "sensor.parcel", parcel_alert: "input_boolean.parcel",
+    weather: "weather.home", mode: "input_select.home_mode", rate: "sensor.rate", demand: "sensor.demand", climate: "climate.hall", heating_status: "sensor.heating_status", parcel: "sensor.parcel", parcel_alert: "input_boolean.parcel", parcel_tap: "input_boolean.parcel",
     bin: "sensor.bin", bin_when: "sensor.bin_days", bin_alert: "binary_sensor.bin_soon", forecast: "sensor.forecast", rates_today: "event.today", rates_tomorrow: "event.tomorrow", cost_electricity: "sensor.electricity_cost", cost_gas: "sensor.gas_cost",
     water_meter: "sensor.meter", water_flow: "sensor.flow", water_problem: "binary_sensor.meter_problem", water_time: "sensor.meter_time", water_camera: "camera.meter",
   }).map(([key, id]) => [key, ref(id)])),
-  household: "groups", limits: { high: 800, very_high: 1200 },
+  household: "tiles", limits: { high: 800, very_high: 1200 },
   places: [{ id: "harbour", ref: ref("zone.harbour_house"), name: "Harbour" }, { id: "mill", ref: ref("zone.mill_cottage"), name: "The mill" }],
   people, cars: [{ id: "estate", name: "Estate", battery: ref("sensor.estate_battery"), range: ref("sensor.estate_range") }, { id: "hatchback", name: "Hatchback", battery: ref("sensor.hatchback_battery"), range: ref("sensor.hatchback_range") }],
   rooms: [
@@ -116,7 +116,7 @@ export const makeLayout = (people) => ({
 });
 
 const STYLES = { light: ["toggle", "slider"], fan: ["slider", "toggle"], switch: ["toggle"], input_boolean: ["toggle"], climate: ["target", "toggle"], number: ["target"], input_number: ["target"] };
-const SLOT_DOMAINS = { weather: ["weather"], mode: ["input_select", "sensor"], climate: ["climate"], parcel_alert: ["binary_sensor", "input_boolean"], bin_alert: ["binary_sensor", "input_boolean"], rates_today: ["event", "sensor"], rates_tomorrow: ["event", "sensor"], water_problem: ["binary_sensor"], water_camera: ["camera"] };
+const SLOT_DOMAINS = { weather: ["weather"], mode: ["input_select", "sensor"], climate: ["climate"], parcel_alert: ["binary_sensor", "input_boolean"], parcel_tap: ["input_boolean"], bin_alert: ["binary_sensor", "input_boolean"], rates_today: ["event", "sensor"], rates_tomorrow: ["event", "sensor"], water_problem: ["binary_sensor"], water_camera: ["camera"] };
 
 /** The parts of Home Assistant the page uses, with a tiny copy of the server's layout rules. */
 export class FakeHome {
@@ -126,7 +126,7 @@ export class FakeHome {
     this.layout = makeLayout(addPeople(this.states, family, now));
     if (blank) this.layout = { ...makeLayout([]), slots: Object.fromEntries(Object.keys(this.layout.slots).map((key) => [key, null])), places: [], cars: [], rooms: [] };
     this.locale = { language: "en-GB", number_format: "language", time_format: "language", first_weekday: "language", ...locale };
-    this.config = { time_zone: ZONE, country: "GB", currency: "GBP", unit_system: { length: "km" }, ...config };
+    this.config = { time_zone: ZONE, country: "GB", currency: "GBP", latitude: 51.5, longitude: -0.12, unit_system: { length: "km" }, ...config };
     if (missing) this.layout.rooms[3].controls.push(control("Bedside Light", "light.gone"));
     this.dark = dark;
     this.connected = true;

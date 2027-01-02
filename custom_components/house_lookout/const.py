@@ -16,6 +16,7 @@ SLOTS: dict[str, tuple[str, ...]] = {
     "heating_status": ("sensor",),
     "parcel": ("sensor",),
     "parcel_alert": ("binary_sensor", "input_boolean"),
+    "parcel_tap": ("input_boolean",),
     "bin": ("sensor",),
     "bin_when": ("sensor",),
     "bin_alert": ("binary_sensor", "input_boolean"),
@@ -31,8 +32,8 @@ SLOTS: dict[str, tuple[str, ...]] = {
     "water_camera": ("camera", "image"),
 }
 
-# People in groups by place, or as hands on a clock of places. The first is the default.
-HOUSEHOLD = ("groups", "clock")
+# A tile for each person, or hands on a clock of places. The first is the default.
+HOUSEHOLD = ("tiles", "clock")
 
 # Above these, in watts, the electricity being used is shown in yellow and then in red.
 LIMITS = {"high": 800, "very_high": 1200}

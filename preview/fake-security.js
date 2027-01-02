@@ -72,7 +72,7 @@ export function pastEvents(now) {
   ];
 }
 
-const slots = Object.fromEntries(["weather", "mode", "rate", "demand", "climate", "heating_status", "parcel", "parcel_alert", "bin", "bin_when", "bin_alert", "forecast", "rates_today", "rates_tomorrow", "cost_electricity", "cost_gas", "water_meter", "water_flow", "water_problem", "water_time", "water_camera"].map((key) => [key, null]));
+const slots = Object.fromEntries(["weather", "mode", "rate", "demand", "climate", "heating_status", "parcel", "parcel_alert", "parcel_tap", "bin", "bin_when", "bin_alert", "forecast", "rates_today", "rates_tomorrow", "cost_electricity", "cost_gas", "water_meter", "water_flow", "water_problem", "water_time", "water_camera"].map((key) => [key, null]));
 
 export class FakeSecurity {
   constructor({ name = "quiet", dark = false, admin = false, tablet = false, house = true, security = true, empty = false, twelve = false } = {}) {

@@ -8,12 +8,12 @@ export const SECTIONS = {
 };
 const SLOTS = {
   weather: "Weather", mode: "House mode", rate: "Electricity rate", demand: "Electricity being used", climate: "Central heating", heating_status: "Heating status",
-  parcel: "Parcel box", parcel_alert: "Highlight the parcel box when this is on", bin: "Next bin", bin_when: "Days until the next bin", bin_alert: "Highlight the bin when this is on",
+  parcel: "Parcel box", parcel_alert: "Highlight the parcel box when this is on", parcel_tap: "Tap the parcel box to turn this on or off", bin: "Next bin", bin_when: "Days until the next bin", bin_alert: "Highlight the bin when this is on",
   forecast: "Heating forecast", rates_today: "Today’s prices", rates_tomorrow: "Tomorrow’s prices", cost_electricity: "Electricity cost today", cost_gas: "Gas cost today",
   water_meter: "Water meter", water_flow: "Water flow", water_problem: "Water meter problem", water_time: "Time of the last meter reading", water_camera: "Water meter camera",
 };
 const USES = {
-  status: ["mode", "rate", "demand", "climate", "heating_status", "parcel", "parcel_alert", "bin", "bin_when", "bin_alert", "weather"],
+  status: ["mode", "rate", "demand", "climate", "heating_status", "parcel", "parcel_alert", "parcel_tap", "bin", "bin_when", "bin_alert", "weather"],
   forecast: ["forecast", "climate"], energy: ["cost_electricity", "cost_gas", "rate", "demand", "rates_today", "rates_tomorrow"],
   water: ["water_meter", "water_flow", "water_problem", "water_time", "water_camera"],
 };
@@ -22,7 +22,7 @@ const POWERS = [300, 500, 800, 1000, 1200, 1500, 2000, 2500, 3000, 4000, 5000, 7
 const READINGS = { temperature: "Temperature", humidity: "Humidity", light_level: "Light level" };
 const STYLES = { toggle: "On and off switch", slider: "Slider", target: "Set with − and +" };
 const THEMES = { home_assistant: "Same as Home Assistant", auto: "Dark after sunset", light: "Light", dark: "Dark" };
-const HOUSEHOLD = { groups: "Groups, by place", clock: "Family clock" };
+const HOUSEHOLD = { tiles: "Tiles, one each", clock: "Family clock" };
 const KINDS = { light: "Light", fan: "Fan", switch: "Switch", input_boolean: "Switch", climate: "Heating", number: "Number", input_number: "Number" };
 const READING_DOMAINS = { temperature: ["sensor", "climate"], humidity: ["sensor", "climate"], light_level: ["sensor"], detail: ["sensor", "binary_sensor"] };
 

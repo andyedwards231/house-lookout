@@ -4,7 +4,7 @@
 <body><div id="label">Preview, pretend data</div>
 <script type="module">
 // To open it: python3 -m http.server 8765 --bind 127.0.0.1, run in this folder, then http://127.0.0.1:8765/preview/
-// Options: ?tab=rooms&room=workshop&night&drive&stale&missing&guest&family=1..10|together|far&edit=rooms&menu&lost&nowater&blank&warm&usage=1500
+// Options: ?tab=rooms&room=workshop&night&drive&stale&missing&guest&family=1..10|together|far&edit=rooms&menu&lost&nowater&blank&warm&in&low&usage=1500
 // Other countries: ?lang=de&country=DE&currency=EUR&units=mi
 import { FAMILY, FakeHome } from "./fake.js";
 const q = new URLSearchParams(location.search);
@@ -19,7 +19,8 @@ const kind = q.get("family");
 if (/^\d+$/.test(kind ?? "")) family = [...family, ...extra].slice(0, Number(kind));
 if (kind === "together") family = [...family, ...extra].map((each) => each.with(2, "zone.harbour_house"));
 if (kind === "far") family = [...family, ...extra].map((each, i) => each.with(2, ["Corner Shop On The Hill", "The Very Long Name Of A Workplace", "Cinema", "Museum", "School", "Work", "Gym", "Station", "Library", "Swimming Pool"][i]));
-if (q.has("clock")) family = family.map((each) => (q.get("clock") === "home" || each[2] === "zone.harbour_house" ? each.with(2, "home") : each));
+if (q.has("low")) { family[2][7] = { driving: true, speed: 0 }; if (family[3]) family[3][4] = 12; }
+if (q.has("clock") || q.has("in")) family = family.map((each) => (q.get("clock") === "home" || each[2] === "zone.harbour_house" ? each.with(2, "home") : each));
 const home = new FakeHome({ now, family, dark: q.has("night"), admin: !q.has("guest"), missing: q.has("missing"), waterDays: q.has("nowater") ? 0 : 7, blank: q.has("blank"),
   locale: q.has("lang") ? { language: q.get("lang") } : {}, config: { country: q.get("country") ?? "GB", currency: q.get("currency") ?? "GBP", unit_system: { length: q.get("units") ?? "km" } } });
 if (q.has("lost")) home.connected = false;

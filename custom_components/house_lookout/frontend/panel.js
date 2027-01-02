@@ -1,5 +1,5 @@
 // House Lookout: the page itself. It listens to Home Assistant, redraws when something shown changes, and handles taps.
-import { MINUTE, command, controlView, esc, familyClock, historyPoints, isDark, lightsOn, domainOf, safePicture, snap, stateOf, steady, usageLevel, USAGE_WAIT, useHome, watched, weekStart } from "./logic.js";
+import { MINUTE, command, controlView, esc, familyClock, historyPoints, isDark, lightsOn, domainOf, nameOf, safePicture, snap, stateOf, statusItems, steady, tapView, usageLevel, USAGE_WAIT, useHome, watched, weekStart } from "./logic.js";
 import { FONT, STYLE } from "./style.js";
 import { controlKey, everyone, notices, pageView, shownTabs, top } from "./views.js";
 import { alarmStage, alarmView, announce, asideView } from "./alarm.js";
@@ -350,7 +350,7 @@ export class HouseLookoutPage extends Base {
     // An alarm covers the page, so there is no need to redraw what nobody can see.
     const html = stage && this._page ? this._page : safely(page, BROKEN);
     // At night a wall tablet stays dark, whatever the house pages use.
-    const night = guard.data?.tablet && guard.data.mode === "night";
+    const night = guard.data?.tablet && (guard.data.tablet_night ?? guard.data.mode === "night");
     const dark = night || (this._layout ? isDark(this._hass, editing && ui.editor.draft ? ui.editor.draft.theme : this._layout.theme) : Boolean(this._hass.themes?.darkMode));
     const look = `root ${this._shape ?? ""} ${dark ? "night" : ""}`.replace(/\s+/g, " ").trim();
     if (this._root.className !== look) this._root.className = look;
@@ -371,6 +371,7 @@ export class HouseLookoutPage extends Base {
       else if (!this._alarm.contains(this.shadowRoot.activeElement)) this._alarm.firstElementChild?.focus();
       this._stage = stage;
     }
+    this._dial();
     this._guard.painted(context, Boolean(stage));
     if (this._focus) {
       const wanted = this._focus;
@@ -378,6 +379,12 @@ export class HouseLookoutPage extends Base {
       const target = this._root.querySelector(wanted);
       (target?.disabled ? target.parentElement.querySelector("button:not(:disabled)") : target)?.focus();
     }
+  }
+
+  /** The family clock is as big as its space allows. Only proportions are used: browsers don't agree on lengths inside a zoomed page. */
+  _dial() {
+    const room = this._body.querySelector(".dial-room")?.getBoundingClientRect();
+    if (room?.width > 0) this._root.style.setProperty("--dial", `${(Math.min(1, room.height / room.width) * 100).toFixed(2)}%`);
   }
 
   _say(message) {
@@ -452,6 +459,15 @@ export class HouseLookoutPage extends Base {
     const view = this._find(key);
     if (!view || view.offline || this._ui.pending[key]) return;
     this._send(key, view, !view.on, view.on ? "Turning off…" : "Turning on…");
+  }
+
+  /** A block in the status row that switches something. */
+  _do_tap({ value: key }) {
+    const item = statusItems(this._hass, this._layout.slots, [], Date.now()).find((each) => each.key === key);
+    if (!item?.tap || this._ui.pending[`tap:${key}`]) return;
+    const view = tapView(this._hass, item.tap, nameOf(this._hass, item.tap));
+    if (!view) { this._say(`${nameOf(this._hass, item.tap)} isn’t available just now.`); return; }
+    this._send(`tap:${key}`, view, !view.on, view.on ? "Turning off…" : "Turning on…");
   }
 
   /** Several quick taps make one change. */

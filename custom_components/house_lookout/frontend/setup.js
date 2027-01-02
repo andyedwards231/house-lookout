@@ -242,7 +242,7 @@ function codeField(setup) {
 function tabletsField(context) {
   const { setup } = context.ui;
   const { draft, options } = setup;
-  return field("tablets", "Wall tablets", "A tablet on the wall shows Lookout at night. Give each one its own Home Assistant account.", `<div class="sstack">${draft.tablets.map((tablet, index) => {
+  return field("tablets", "Wall tablets", "Give each one its own Home Assistant account.", `<div class="sstack">${draft.tablets.map((tablet, index) => {
     const path = `tablets/${tablet.id}`;
     const user = options.users.find((each) => each.id === tablet.user_id);
     const label = tablet.name || "this tablet";
@@ -251,6 +251,16 @@ function tabletsField(context) {
       <div class="slabel"><span>Screen switch, so it can wake up</span>${entities(context, `${path}/screen`, "screen", "Choose a switch", `Choose a screen switch for ${label}`)}</div>
       <div class="slabel"><span>Battery, to warn you when it’s low</span>${entities(context, `${path}/battery`, "battery", "Choose a sensor", `Choose a battery sensor for ${label}`)}</div></div>`;
   }).join("")}${opener(setup, "Add a tablet", "tablets", "users")}</div>${pickList(context, "tablets", "users")}`);
+}
+
+/** When a tablet changes page by itself. There is nothing to ask without one. */
+function tabletPagesField({ ui: { setup } }) {
+  const { tablets, tablet_night: night, tablet_return: back } = setup.draft;
+  if (!tablets.length) return "";
+  const time = (key, name) => `<label class="slabel">${name}<input type="time" data-setup-text="tablet_night/${key}" value="${esc(night[key] ?? "")}"></label>`;
+  const notes = { night: "It follows Night, however that is turned on.", time: "And whenever Night is on. These times only change the page. They don’t turn Night on." };
+  return `${field("tablet_return", "Go back to the first page", "When nobody has touched a wall tablet for this long.", choice(setup, "tablet_return", "Go back to the first page", [[15, "15 s"], [30, "30 s"], [60, "1 min"], [120, "2 min"], [300, "5 min"], [600, "10 min"], [0, "Never"]], back, back ? "At night it goes back to Lookout instead." : "It stays on whichever page was opened, at night too."))}
+      ${field("tablet_night", "Show Lookout at night", "Lookout is then a wall tablet’s main page, and the screen is dark.", `${choice(setup, "tablet_night/how", "Show Lookout at night", [["night", "While Night is on"], ["time", "Between set times"]], night.how, notes[night.how])}${night.how === "time" ? `<div class="stimes">${time("from", "From")}${time("to", "To")}</div>` : ""}`)}`;
 }
 
 function modesStep(context) {
@@ -263,7 +273,7 @@ function modesStep(context) {
     ${field("upstairs", "What shows it’s you at night?", "Movement here first means someone got out of bed, so it isn’t treated as a break-in.", entities(context, "upstairs", "upstairs", "Add a sensor"))}
     ${codeField(setup)}
     ${field("entry_seconds", "Time to enter your code", "After you open a door that is a way in.", stepper("entry_seconds", "Time to enter your code", draft.entry_seconds, duration(draft.entry_seconds)))}</div>
-    ${more(setup, hasCar ? "Wall tablets, sidebar and car reminder" : "Wall tablets and sidebar", `${tabletsField(context)}
+    ${more(setup, hasCar ? "Wall tablets, sidebar and car reminder" : "Wall tablets and sidebar", `${tabletsField(context)}${tabletPagesField(context)}
       ${field("hide_sidebar", "Home Assistant’s sidebar", "For wall tablets, and anyone who isn’t an administrator.", choice(setup, "hide_sidebar", "Home Assistant’s sidebar", [[false, "Show"], [true, "Hide"]], draft.hide_sidebar, draft.hide_sidebar ? "Hidden while Lookout is open. The menu button at the top still opens it." : ""))}${hasCar ? field("car_reminder", "Car reminder", "", choice(setup, "car_reminder", "Car reminder", [[true, "On"], [false, "Off"]], draft.car_reminder, draft.car_reminder ? "Tells you if the car is left unlocked at night." : "")) : ""}`)}`;
 }
 

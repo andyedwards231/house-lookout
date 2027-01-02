@@ -416,6 +416,24 @@ async def test_night_by_itself(home):
     assert home.mode == "off"  # Sam turned it off, so it stays off tonight.
 
 
+async def test_when_lookout_is_the_main_page_of_a_tablet(home):
+    """While Night is on, and between its own times, which never turn Night on."""
+    await home.hass.config.async_set_time_zone("Europe/London")
+    await home.start(tablet_night={"how": "time", "from": "21:10", "to": "21:40"}, tablet_return=30)
+
+    def shown():
+        return [home.lookout.page(home.users[who])["tablet_night"] for who in ("sam", "tablet")]
+
+    assert home.lookout.page(home.users["tablet"])["tablet_return"] == 30
+    assert shown() == [False, False]
+    await home.wait(630, 15)
+    assert shown() == [False, True] and home.mode == "off"
+    await home.wait(1800, 15)
+    assert shown() == [False, False] and home.mode == "off"
+    await home.ok("sam", "security/mode", mode="night")
+    assert shown() == [False, True]
+
+
 async def test_night_follows_something(home):
     switch = home.ref("input_boolean.bedtime")
     await home.start(night_on={"how": "follow", "follow": switch, "follow_state": "on"})

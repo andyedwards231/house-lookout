@@ -22,7 +22,7 @@ const HOME = [
 export const blank = () => ({
   areas: [], sirens: [], siren_minutes: 3, night: { phones: [], speakers: [] }, away: { phones: [], speakers: [] }, backup: [], voice: null, people: [],
   night_on: { how: "hand", from: "22:30", to: "06:30", follow: null, follow_state: "on" }, away_on: "ask", upstairs: [], entry_seconds: 45, preset: "balanced", first: 30, second: 120, signs: 2, movers: false,
-  practice: { on: true, days: 14, until: null }, ai: { on: false, ref: null }, tablets: [], hide_sidebar: false, car_reminder: true, history_days: 14, wording: {}, scripts: {}, finished: false,
+  practice: { on: true, days: 14, until: null }, ai: { on: false, ref: null }, tablets: [], tablet_return: 120, tablet_night: { how: "night", from: "22:30", to: "06:30" }, hide_sidebar: false, car_reminder: true, history_days: 14, wording: {}, scripts: {}, finished: false,
 });
 
 export const ref = (id) => ({ id: `reg-${id.replace(".", "-")}`, entity_id: id });

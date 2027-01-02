@@ -96,6 +96,15 @@ class Routine:
             return None
         return state.state.casefold() == chosen["follow_state"].strip().casefold()
 
+    def tablet_night(self, now: float) -> bool:
+        """Whether Lookout is the main page on wall tablets. It never turns Night on."""
+        if self._lookout.mode is Mode.NIGHT:
+            return True
+        chosen = self._lookout.settings["tablet_night"]
+        return chosen["how"] == "time" and in_window(
+            chosen["from"], chosen["to"], now, dt_util.get_default_time_zone()
+        )
+
     def _check_night(self, now: float) -> None:
         wanted = self._night_wanted(now)
         if wanted is None or wanted == self.saved["night"]:

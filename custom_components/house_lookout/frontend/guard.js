@@ -2,6 +2,7 @@
 import { MINUTE, safePicture, stateOf } from "./logic.js";
 import { CODE_IDLE, HOLD_TIME, LEAST, MOST, alarmKey, alarmStage, alarming, boxed, canPutAside, doneOver, needsCode, purpose, tabletMove } from "./alarm.js";
 import { dayStart, range, wantedCameras } from "./lookout.js";
+import { shownTabs } from "./views.js";
 
 const SECURITY = "house_lookout/security";
 const STILLS_EVERY = 10_000;
@@ -150,8 +151,8 @@ export class Guard {
     }
     if (view.code?.mode === data.mode) this._clearCode();
     if (data.tablet) {
-      const night = data.mode === "night";
-      if (night !== (this._night ?? false)) this._go = night ? "lookout" : data.mode === "off" ? "home" : null;
+      const night = this._isNight();
+      if (night !== (this._night ?? false)) this._go = night ? "lookout" : data.mode === "off" ? this._first() : null;
       this._night = night;
       this._arrange();
     }
@@ -185,6 +186,7 @@ export class Guard {
 
   /** Once a minute. A tablet left alone goes back to how it starts. */
   tick() {
+    this._arrange();
     if (this.view.data?.tablet && performance.now() - this._touched > LEFT_ALONE) {
       Object.assign(this.view, { camera: null, picked: null, filter: "all", all: false, day: null, choosing: false, sure: null, test: null });
     }
@@ -418,7 +420,7 @@ export class Guard {
 
   _finish() {
     this.view.done = null;
-    if (this.view.data?.tablet) { this._go = null; this.page._do_tab({ value: "home" }); }
+    if (this.view.data?.tablet) { this._go = null; this.page._do_tab({ value: this._first() }); }
     this.page._draw();
   }
 
@@ -598,13 +600,19 @@ export class Guard {
 
   /* ----- Wall tablets ----- */
 
+  /** Night on a tablet is when Lookout is its main page: while Night is on, or between the times chosen for it. */
+  _isNight() { return this.view.data.tablet_night ?? this.view.data.mode === "night"; }
+
+  /** The page a tablet starts on: the first one with anything on it. */
+  _first() { return shownTabs({ layout: this.page._layout })[0][0]; }
+
   _arrange() {
     clearTimeout(this._moveTimer);
     const { view, page } = this;
     if (!view.data?.tablet || !view.live) return;
     const { tab, wait } = tabletMove({
-      tablet: true, night: view.data.mode === "night", go: this._go ?? null, tab: page._ui.tab, down: Boolean(this._down) && performance.now() - this._touched < MINUTE, idle: performance.now() - this._touched,
-      busy: Boolean(page._ui.editor || page._ui.setup || view.done || alarming(view.data)),
+      tablet: true, night: this._isNight(), go: this._go ?? null, home: this._first(), back: (view.data.tablet_return ?? 120) * 1000, tab: page._ui.tab, down: Boolean(this._down) && performance.now() - this._touched < MINUTE, idle: performance.now() - this._touched,
+      busy: Boolean(page._ui.editor || page._ui.setup || view.done || view.code || alarming(view.data)),
     });
     if (tab) { this._go = null; if (page._ui.tab !== tab) page._do_tab({ value: tab }); }
     else if (wait) this._moveTimer = setTimeout(() => this._arrange(), wait + 20);

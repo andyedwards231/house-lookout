@@ -1,8 +1,8 @@
 // House Lookout: the pages, as markup. Everything that comes from an entity goes through esc().
 import {
-  DASH, arrange, carView, cash, clock, controlView, costView, decimal, degrees, esc, faceLines, familyClock, forecast, groupPeople, hasAny, heatWords, hourMarks, lightsOn,
-  currencyNow, emptyTabs, longDate, nextRate, num, offline, packRows, personLine, percent, personNote, priceBars, priceNote, priceSlots, priceText, rateText, readPerson, roomView,
-  short, shownSections, stateOf, statusItems, useHome, volume, waterStatus, waterWeek, watts, weatherLine,
+  DASH, arrange, atHome, carView, cash, clock, controlView, costView, decimal, degrees, esc, familyClock, forecast, hasAny, homeCount, heatWords, hourMarks, lightsOn, lowBattery,
+  currencyNow, emptyTabs, longDate, nextRate, num, offline, personLine, percent, personTile, priceBars, priceNote, priceSlots, priceText, rateText, readPerson, roomView,
+  short, shownSections, stateOf, statusItems, tapView, useHome, volume, waterStatus, waterWeek, watts, weatherLine,
 } from "./logic.js";
 
 const PATHS = {
@@ -34,29 +34,31 @@ export function top(context) {
 
 /* ---------- Household ---------- */
 
-function avatar(person, ui) {
+const BOLT = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7 0 2 7h3l-1 5 6-7H6.5Z"/></svg>';
+
+/** A face, with the phone's battery around it unless that is shown some other way. */
+function avatar(person, ui, ring = true) {
   const around = 2 * Math.PI * 30;
   const { battery } = person;
   const picture = person.pictures.find((url) => !ui.badPictures.has(url));
   const label = `${person.name}${battery === null ? "" : `, phone ${battery}%${person.charging ? ", charging" : ""}`}`;
-  return `<span class="av" role="img" aria-label="${esc(label)}"><b>${esc(person.initial)}</b>${picture ? `<img src="${esc(picture)}" alt="" referrerpolicy="no-referrer" decoding="async">` : ""}
-    <svg viewBox="0 0 64 64" aria-hidden="true">${battery === null ? "" : `<circle cx="32" cy="32" r="30" stroke="var(--line)"/><circle cx="32" cy="32" r="30" stroke="${battery <= 20 ? "var(--heat)" : "var(--teal)"}" stroke-dasharray="${((around * battery) / 100).toFixed(1)} ${around.toFixed(1)}" stroke-linecap="round"/>`}</svg>
-    ${person.charging ? '<u><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7 0 2 7h3l-1 5 6-7H6.500Z"/></svg></u>' : ""}</span>`;
-}
-
-function group({ title, kind, people }, { ui, now, zone }) {
-  const size = Math.min(4, people.length);
-  return `<section class="place ${kind}" style="flex:${size} 1 0" data-size="${size}"><h3 title="${esc(title)}">${esc(title)}</h3>
-    <div class="folk" style="--across:${people.length > 4 ? 5 : size}">${people.map((person) => `<div class="face">${avatar(person, ui)}<b>${esc(person.name)}</b><small>${esc(personNote(person, now, zone)) || "&nbsp;"}</small>${kind === "stale" && person.place ? `<small>${esc(person.place)}</small>` : ""}</div>`).join("")}</div></section>`;
+  return `<span class="av" role="img" aria-label="${esc(label)}"><b><svg viewBox="0 0 64 64" aria-hidden="true"><text x="32" y="40.5">${esc(person.initial)}</text></svg></b>${picture ? `<img src="${esc(picture)}" alt="" referrerpolicy="no-referrer" decoding="async">` : ""}${!ring ? "" : `<svg viewBox="0 0 64 64" aria-hidden="true">${battery === null ? "" : `<circle cx="32" cy="32" r="30" stroke="var(--line)"/><circle cx="32" cy="32" r="30" stroke="${battery <= 20 ? "var(--heat)" : "var(--teal)"}" stroke-dasharray="${((around * battery) / 100).toFixed(1)} ${around.toFixed(1)}" stroke-linecap="round"/>`}</svg>${person.charging ? `<u>${BOLT}</u>` : ""}`}</span>`;
 }
 
 export const everyone = ({ hass, layout, now }) => layout.people.map((person) => readPerson(hass, person, layout.places, now));
 
+/** One person, always in the same spot. The colour says whether they're home or driving. */
+function tile(person, { layout, ui, now, zone }) {
+  const [first, second] = personTile(person, now, zone);
+  const look = person.kind === "driving" ? "drives" : atHome(person, layout.places) ? "in" : ["stale", "missing"].includes(person.kind) ? "lost" : "";
+  const charge = lowBattery(person) ? `<em class="low">${person.battery}%</em>` : person.charging ? `<em>${BOLT}</em>` : "";
+  return `<li class="${look}" title="${esc(`${person.name}, ${personLine(person, now, zone)}`)}"><span class="pic">${avatar(person, ui, false)}${charge}</span><div><b>${esc(person.name)}</b><p><span>${esc(first)}</span>${second ? `<span>${esc(second)}</span>` : ""}</p></div></li>`;
+}
+
 export function household(context) {
-  const rows = packRows(groupPeople(everyone(context)));
-  const lines = faceLines(rows);
-  return `<section class="card household" data-lines="${Math.min(4, Math.max(2, lines))}" data-long="${rows.some(({ groups }) => groups.some((g) => g.people.length === 1 && g.title.length > (groups.length > 2 ? 9 : 20)))}"><div class="row"><h2>Household</h2>${rows.length ? '<span class="q sm">Time they arrived</span>' : ""}</div>
-    <div class="places">${rows.map((row) => `<div class="line" data-groups="${row.groups.length}" style="flex:${Math.max(...row.groups.map((g) => Math.ceil(g.people.length / 5)))} 1 0">${row.groups.map((g) => group(g, context)).join("")}</div>`).join("")}</div></section>`;
+  const people = everyone(context);
+  return `<section class="card household"><div class="row"><h2>Household</h2><span class="q sm">${people.length ? homeCount(people, context.layout.places) : ""}</span></div>
+    <ul class="people ${people.length > 8 ? "full" : people.length > 3 ? "" : "few"}">${people.map((person) => tile(person, context)).join("")}</ul></section>`;
 }
 
 /** A place’s name, curved along the rim. Names in the lower half are turned to read from left to right. */
@@ -140,9 +142,17 @@ function heating({ hass, layout, now, zone }, height) {
 
 /* ---------- Home ---------- */
 
+function statBlock({ key, label, value, tone, tap }, hass, ui) {
+  const now = ui.pending[`tap:${key}`]?.say ?? value;
+  const words = `<small>${label}</small><b title="${esc(now)}">${esc(now)}</b>`;
+  if (!tap) return `<div class="stat ${tone}">${words}</div>`;
+  const on = Boolean(tapView(hass, tap)?.on);
+  return `<button class="stat taps ${tone}" role="switch" aria-checked="${on}" aria-label="${esc(`${label}: ${now}`)}" data-do="tap" data-value="${key}"><span>${words}</span><i class="${on ? "on" : ""}" aria-hidden="true"></i></button>`;
+}
+
 function status({ hass, layout, ui, now }, slots) {
   const items = statusItems(hass, layout.slots, slots, now, ui.usage?.level);
-  return !items.length ? "" : `<div class="stats" style="--count:${items.length}">${items.map((item) => `<div class="stat ${item.tone}"><small>${item.label}</small><b title="${esc(item.value)}">${esc(item.value)}</b></div>`).join("")}</div>`;
+  return !items.length ? "" : `<div class="stats" style="--count:${items.length}">${items.map((item) => statBlock(item, hass, ui)).join("")}</div>`;
 }
 
 function rooms({ hass, layout }) {

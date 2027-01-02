@@ -142,18 +142,18 @@ export const doneOver = (done, now) => !done || now - done.at >= DONE_TIME;
 /* ---------- Wall tablets ---------- */
 
 const SETTLE = 5000; // Nobody has touched it for this long.
-const RETURN = 120_000;
 
 /**
  * Which page a wall tablet should go to, and how long to wait before asking again.
- * `go` is a page it still owes a move to, from Night turning on or off. Times are in milliseconds.
+ * `go` is a page it still owes a move to, from night starting or ending. `home` is the first page.
+ * `back` is how long it may be left on any other page, or 0 for as long as anyone likes. Times are in milliseconds.
  */
-export function tabletMove({ tablet, night, go, tab, down, idle, busy }) {
+export function tabletMove({ tablet, night, go, home, back, tab, down, idle, busy }) {
   if (!tablet) return {};
-  const wanted = go ?? (night ? "lookout" : null);
-  if (!wanted || (!go && tab === wanted)) return {};
-  if (tab === wanted) return { tab };
-  const wait = (go ? SETTLE : RETURN) - idle;
+  const wanted = go ?? (night ? "lookout" : home);
+  if (tab === wanted) return go ? { tab } : {};
+  if (!go && !back) return {};
+  const wait = (go ? SETTLE : back) - idle;
   if (down || busy || wait > 0) return { wait: Math.max(1000, wait) };
   return { tab: wanted };
 }

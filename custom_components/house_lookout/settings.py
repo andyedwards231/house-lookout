@@ -238,6 +238,12 @@ _SHAPE = {
         20,
         _unique("id"),
     ),
+    _opt("tablet_return", 120): _one_of(0, 15, 30, 60, 120, 300, 600),
+    _opt("tablet_night", dict): {
+        _opt("how", "night"): _one_of("night", "time"),
+        _opt("from", "22:30"): _time,
+        _opt("to", "06:30"): _time,
+    },
     _opt("hide_sidebar", False): _bool,
     _opt("car_reminder", True): _bool,
     _opt("history_days", 14): _whole(1, 60),
@@ -272,6 +278,8 @@ _WORDS = {
     "upstairs": "upstairs",
     "practice": "practice",
     "tablets": "tablets",
+    "tablet_return": "going back to the first page",
+    "tablet_night": "tablets at night",
     "history_days": "days of history",
     "wording": "wording",
     "scripts": "scripts",
@@ -321,6 +329,9 @@ def _checked(schema: vol.Schema, value: Any) -> Settings:
     night = settings["night_on"]
     if night["how"] == "time" and night["from"] == night["to"]:
         raise SettingsError("Night can’t start and end at the same time.")
+    tablets = settings["tablet_night"]
+    if tablets["how"] == "time" and tablets["from"] == tablets["to"]:
+        raise SettingsError("Tablets can’t start and stop showing Lookout at the same time.")
     return settings
 
 

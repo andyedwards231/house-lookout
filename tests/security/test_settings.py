@@ -47,6 +47,8 @@ def test_blank_has_every_key_of_the_contract():
         "follow": None,
         "follow_state": "on",
     }
+    assert blank["tablet_return"] == 120
+    assert blank["tablet_night"] == {"how": "night", "from": "22:30", "to": "06:30"}
     assert blank["practice"] == {"on": True, "days": 14, "until": None}
     assert blank["finished"] is False
     assert check_settings(blank) == blank
@@ -71,6 +73,15 @@ def test_blank_has_every_key_of_the_contract():
         ({"entry_seconds": 14}, "Time to type the code: must be from 15 to 120."),
         ({"entry_seconds": True}, "Time to type the code: must be a whole number."),
         ({"night_on": {"from": "9pm"}}, "Turning on at night: must be a time such as 22:30."),
+        (
+            {"tablet_return": 45},
+            "Going back to the first page: must be one of 0, 15, 30, 60, 120, 300, 600.",
+        ),
+        ({"tablet_night": {"to": "7"}}, "Tablets at night: must be a time such as 22:30."),
+        (
+            {"tablet_night": {"how": "time", "from": "22:00", "to": "22:00"}},
+            "Tablets can’t start and stop showing Lookout at the same time.",
+        ),
         ({"people": [{"id": "p"}]}, "People, name: something is missing."),
         ({"areas": [area("", "Loft")]}, "Loft: must be one of front, private, car"),
         ({"areas": [area("front", "Loft", when="")]}, "Loft: must be one of both, night, away"),

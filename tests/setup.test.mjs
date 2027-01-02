@@ -213,7 +213,7 @@ test("a full home, built a tap at a time", async () => {
     night_on: { how: "time", from: "23:00", to: "06:30", follow: null, follow_state: "on" }, away_on: "auto", upstairs: [ref("binary_sensor.landing_motion")],
     entry_seconds: 60, preset: "own", first: 30, second: 60, signs: 2, movers: true, practice: { on: true, days: 13, until: null }, ai: { on: true, ref: ref("ai_task.pictures") },
     tablets: [{ id: tablet.id, name: "Hall tablet", user_id: "user2", screen: ref("switch.tablet_screen"), battery: ref("sensor.tablet_battery") }],
-    hide_sidebar: true, car_reminder: false, history_days: 15, wording: { lingering: "Someone is by the house." }, scripts: { break_in: ref("script.close_curtains") }, finished: false,
+    tablet_return: 120, tablet_night: { how: "night", from: "22:30", to: "06:30" }, hide_sidebar: true, car_reminder: false, history_days: 15, wording: { lingering: "Someone is by the house." }, scripts: { break_in: ref("script.close_curtains") }, finished: false,
   });
   assert.ok(new Set([drive, car, door, hall].map((each) => each.id)).size === 4 && drive.id);
   await page.press("start");
@@ -487,6 +487,29 @@ test("hiding Home Assistant's sidebar is a choice, and says how to get it back",
   assert.ok(page.html.includes("Hidden while Lookout is open. The menu button at the top still opens it."));
   await page.press("save");
   assert.equal(page.sent("save").at(-1).settings.hide_sidebar, true);
+});
+
+test("when a wall tablet changes page by itself is a choice, once there is one", async () => {
+  const none = await open({}, "modes");
+  await none.press("more");
+  assert.ok(!none.html.includes("Go back to the first page"));
+  const page = await open({ settings: full() }, "modes");
+  await page.press("more");
+  assert.match(page.html, /At night it goes back to Lookout instead/);
+  await page.set("tablet_return", 0);
+  assert.match(page.html, /It stays on whichever page was opened/);
+  await page.set("tablet_return", 30);
+  assert.ok(!page.html.includes('data-setup-text="tablet_night/from"'));
+  await page.set("tablet_night/how", "time");
+  assert.match(page.html, /They don’t turn Night on/);
+  for (const to of ["", "22:30"]) {
+    page.type("tablet_night/to", to);
+    assert.equal(unfinished(tidy(page.setup.draft)).field, "tablet_night");
+  }
+  page.type("tablet_night/to", "07:00");
+  await page.press("save");
+  const { settings } = page.sent("save").at(-1);
+  assert.deepEqual([settings.tablet_return, settings.tablet_night], [30, { how: "time", from: "22:30", to: "07:00" }]);
 });
 
 test("a tablet signed in as an administrator is warned about", async () => {
